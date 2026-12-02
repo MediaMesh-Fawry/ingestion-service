@@ -8,25 +8,32 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.RequiredArgsConstructor;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ClassUtils;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JavaType;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -47,58 +54,87 @@ public class IdempotencyAspect {
         String idempotencyKey = request.getHeader(idempotent.headerName());
 
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            if (idempotent.required()) {
-                throw new ApiException(
-                        ErrorCode.VALIDATION_ERROR,
-                        "Missing required header: " + idempotent.headerName());
+            if (!idempotent.required()) {
+                return joinPoint.proceed();
             }
-            return joinPoint.proceed();
+            IdentityHeaderResolver.parseUserId(
+                    request.getHeader(IdentityHeaderResolver.USER_ID_HEADER)); // enforce userId header presence for
+                                                                               // required idempotency
+            throw new ApiException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Missing required header: " + idempotent.headerName());
         }
 
         UUID userId = IdentityHeaderResolver.parseUserId(
                 request.getHeader(IdentityHeaderResolver.USER_ID_HEADER));
 
-        Method method = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        Method signatureMethod = ((MethodSignature) joinPoint.getSignature()).getMethod();
+        Class<?> targetClass = joinPoint.getTarget() != null
+                ? joinPoint.getTarget().getClass()
+                : signatureMethod.getDeclaringClass();
+        Method method = AopUtils.getMostSpecificMethod(signatureMethod, targetClass);
         Object fingerprintPayload = extractFingerprintPayload(method, joinPoint.getArgs());
 
         try {
-            if (ResponseEntity.class.isAssignableFrom(method.getReturnType())) {
+            if (ResponseEntity.class.isAssignableFrom(method.getReturnType())) { // responseEntity<?> return type is
+                                                                                 // special-cased to allow caching of
+                                                                                 // non-2xx responses
+                AtomicReference<ResponseEntity<?>> freshResponse = new AtomicReference<>();
+                boolean[] executed = new boolean[1];
                 CachedHttpResponse cached = idempotencyService.execute(
                         idempotent.operation(),
                         userId,
                         idempotencyKey,
                         fingerprintPayload,
-                        CachedHttpResponse.class,
-                        () -> toCachedHttpResponse((ResponseEntity<?>) proceedUnchecked(joinPoint)));
+                        objectMapper.constructType(CachedHttpResponse.class),
+                        res -> res != null && res.statusCode() >= 200 && res.statusCode() < 300,
+                        () -> {
+                            ResponseEntity<?> response = (ResponseEntity<?>) proceedUnchecked(joinPoint);
+                            freshResponse.set(response);
+                            executed[0] = true;
+                            return toCachedHttpResponse(response);
+                        });
+                if (executed[0]) {
+                    return freshResponse.get();
+                }
                 return toResponseEntity(cached, method);
             }
 
-            return executeTyped(
-                    joinPoint,
+            if (method.getReturnType() == void.class || method.getReturnType() == Void.class) { // void return type is
+                                                                                                // special-cased to
+                                                                                                // avoid unnecessary
+                                                                                                // serialization of null
+                                                                                                // payloads
+                idempotencyService.execute(
+                        idempotent.operation(),
+                        userId,
+                        idempotencyKey,
+                        fingerprintPayload,
+                        objectMapper.constructType(Void.class),
+                        result -> true,
+                        () -> {
+                            proceedUnchecked(joinPoint);
+                            return null;
+                        });
+                return null;
+            }
+
+            Class<?> rawReturnType = method.getReturnType();
+            Class<?> boxedReturnType = ClassUtils.resolvePrimitiveIfNecessary(rawReturnType);
+            JavaType returnJavaType = rawReturnType.isPrimitive()
+                    ? objectMapper.constructType(boxedReturnType)
+                    : objectMapper.constructType(method.getGenericReturnType());
+            return idempotencyService.execute(
                     idempotent.operation(),
                     userId,
                     idempotencyKey,
                     fingerprintPayload,
-                    method.getReturnType());
+                    returnJavaType,
+                    result -> true,
+                    () -> boxedReturnType.cast(proceedUnchecked(joinPoint)));
         } catch (UncheckedExecutionException ex) {
             throw ex.getCause();
         }
-    }
-
-    private <T> T executeTyped(
-            ProceedingJoinPoint joinPoint,
-            String operation,
-            UUID userId,
-            String idempotencyKey,
-            Object fingerprintPayload,
-            Class<T> returnType) {
-        return idempotencyService.execute(
-                operation,
-                userId,
-                idempotencyKey,
-                fingerprintPayload,
-                returnType,
-                () -> returnType.cast(proceedUnchecked(joinPoint)));
     }
 
     private HttpServletRequest currentHttpRequest() {
@@ -169,8 +205,17 @@ public class IdempotencyAspect {
     }
 
     private CachedHttpResponse toCachedHttpResponse(ResponseEntity<?> responseEntity) {
+        if (responseEntity == null) {
+            return null;
+        }
+        int statusCode = responseEntity.getStatusCode().value();
+        if (statusCode < 200 || statusCode >= 300) {
+            return new CachedHttpResponse(statusCode, Map.of(), null);
+        }
+
         Map<String, List<String>> headers = new LinkedHashMap<>();
-        responseEntity.getHeaders().forEach((name, values) -> headers.put(name, List.copyOf(values)));
+        responseEntity.getHeaders().forEach((name, values) -> headers.put(
+                name, values == null ? List.of() : values.stream().filter(Objects::nonNull).toList()));
 
         String bodyJson = null;
         if (responseEntity.getBody() != null) {
@@ -181,10 +226,13 @@ public class IdempotencyAspect {
             }
         }
 
-        return new CachedHttpResponse(responseEntity.getStatusCode().value(), headers, bodyJson);
+        return new CachedHttpResponse(statusCode, headers, bodyJson);
     }
 
     private ResponseEntity<Object> toResponseEntity(CachedHttpResponse cached, Method method) {
+        if (cached == null) {
+            return null;
+        }
         HttpHeaders httpHeaders = new HttpHeaders();
         if (cached.headers() != null) {
             cached.headers().forEach(httpHeaders::addAll);
@@ -192,8 +240,8 @@ public class IdempotencyAspect {
 
         Object body = null;
         if (cached.bodyJson() != null) {
-            Class<?> bodyType = resolveResponseBodyType(method);
-            if (bodyType != null && bodyType != Void.class && bodyType != void.class) {
+            JavaType bodyType = resolveResponseBodyJavaType(method);
+            if (bodyType != null) {
                 try {
                     body = objectMapper.readValue(cached.bodyJson(), bodyType);
                 } catch (JacksonException ex) {
@@ -207,12 +255,21 @@ public class IdempotencyAspect {
                 .body(body);
     }
 
-    private static Class<?> resolveResponseBodyType(Method method) {
-        Class<?> resolved = ResolvableType.forMethodReturnType(method).getGeneric(0).resolve();
-        return resolved != null ? resolved : Object.class;
+    private JavaType resolveResponseBodyJavaType(Method method) {
+        ResolvableType generic = ResolvableType.forMethodReturnType(method).getGeneric(0);
+        Class<?> resolved = generic.resolve();
+        if (resolved == Void.class || resolved == void.class) {
+            return null;
+        }
+        Type type = generic.getType();
+        if (type == null || type instanceof WildcardType) {
+            return objectMapper.constructType(Object.class);
+        }
+        return objectMapper.constructType(type);
     }
 
-    private record CachedHttpResponse(int statusCode, Map<String, List<String>> headers, String bodyJson) {}
+    private record CachedHttpResponse(int statusCode, Map<String, List<String>> headers, String bodyJson) {
+    }
 
     private static final class UncheckedExecutionException extends RuntimeException {
         private UncheckedExecutionException(Throwable cause) {
