@@ -3,7 +3,6 @@ package com.mediamesh.ingestion.features.uploads.complete;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.config.S3Properties;
-import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadRequest.PartChecksumDto;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.UploadSupport;
 import com.mediamesh.ingestion.storage.events.EventPublisher;
@@ -33,7 +32,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Handles upload verification and atomic commit using {@code TX1 / S3 / TX2} boundaries.
+ * Handles upload verification and atomic commit using {@code TX1 / S3 / TX2}
+ * boundaries.
  */
 @Slf4j
 @Service
@@ -52,22 +52,13 @@ public class CompleteUploadHandler {
     private final EventPublisher eventPublisher;
 
     public CompleteUploadResponse handle(UUID uploadId, UUID userId, CompleteUploadRequest request) {
-        if (request == null) {
-            throw ApiException.checksumRequired("expectedChecksum and parts are required");
-        }
         String expectedChecksum = Crc32cCombiner.requireValidBase64(
                 request.expectedChecksum(), "expectedChecksum");
-        if (request.parts() == null || request.parts().isEmpty()) {
-            throw ApiException.checksumRequired("parts checksum list is required");
-        }
-
         StorageObjectEntity entity = UploadSupport.requireOwnedUpload(storageObjectRepository, uploadId, userId);
-        Map<Integer, String> clientPartChecksums = validateClientPartChecksums(
-                request.parts(), entity.getTotalParts());
 
         Instant now = Instant.now();
-        boolean claimed = Boolean.TRUE.equals(transactionTemplate.execute(status ->
-                storageObjectRepository.claimForCommit(uploadId, expectedChecksum, now) == 1));
+        boolean claimed = Boolean.TRUE.equals(transactionTemplate
+                .execute(status -> storageObjectRepository.claimForCommit(uploadId, expectedChecksum, now) == 1));
 
         if (!claimed) {
             StorageObjectEntity current = storageObjectRepository.findById(uploadId)
@@ -94,7 +85,7 @@ public class CompleteUploadHandler {
         }
 
         List<CompletedPartSpec> specs = verifyUploadedParts(
-                entity, s3Parts, clientPartChecksums, expectedChecksum);
+                entity, s3Parts, expectedChecksum);
 
         try {
             objectStorageProvider.completeMultipart(
@@ -110,7 +101,8 @@ public class CompleteUploadHandler {
             throw ex;
         }
 
-        // Post-assembly: CompleteMultipartUpload has succeeded, so we can no longer roll back to PENDING.
+        // Post-assembly: CompleteMultipartUpload has succeeded, so we can no longer
+        // roll back to PENDING.
         VerifiedObject verified;
         try {
             verified = objectIntegrityVerifier.verifyCommittedObject(entity, expectedChecksum);
@@ -122,8 +114,8 @@ public class CompleteUploadHandler {
         }
 
         Instant committedAt = Instant.now();
-        boolean committed = Boolean.TRUE.equals(transactionTemplate.execute(status ->
-                storageObjectRepository.markCommittedWithActualSize(
+        boolean committed = Boolean.TRUE
+                .equals(transactionTemplate.execute(status -> storageObjectRepository.markCommittedWithActualSize(
                         uploadId,
                         verified.sizeBytes(),
                         verified.etag(),
@@ -162,35 +154,9 @@ public class CompleteUploadHandler {
                 verified.etag());
     }
 
-    private static Map<Integer, String> validateClientPartChecksums(
-            List<PartChecksumDto> parts, int totalParts) {
-        if (parts.size() != totalParts) {
-            throw ApiException.of(
-                    ErrorCode.VALIDATION_ERROR,
-                    "parts must contain exactly " + totalParts + " entries");
-        }
-        Map<Integer, String> byPartNumber = new HashMap<>(totalParts);
-        for (PartChecksumDto dto : parts) {
-            if (dto.partNumber() == null || dto.partNumber() < 1 || dto.partNumber() > totalParts) {
-                throw ApiException.of(
-                        ErrorCode.VALIDATION_ERROR,
-                        "Part number " + dto.partNumber() + " out of range 1.." + totalParts);
-            }
-            String normalizedCrc = Crc32cCombiner.requireValidBase64(
-                    dto.crc32c(), "parts[" + dto.partNumber() + "].crc32c");
-            if (byPartNumber.putIfAbsent(dto.partNumber(), normalizedCrc) != null) {
-                throw ApiException.of(
-                        ErrorCode.VALIDATION_ERROR,
-                        "Duplicate partNumber in complete request: " + dto.partNumber());
-            }
-        }
-        return byPartNumber;
-    }
-
     private List<CompletedPartSpec> verifyUploadedParts(
             StorageObjectEntity entity,
             List<UploadedPart> s3Parts,
-            Map<Integer, String> clientPartChecksums,
             String expectedChecksum) {
         Map<Integer, UploadedPart> byPartNumber = new HashMap<>(s3Parts.size());
         for (UploadedPart part : s3Parts) {
@@ -227,24 +193,18 @@ public class CompleteUploadHandler {
             UploadedPart s3Part = byPartNumber.get(partNumber);
             long expectedPartSize = PartGeometry.expectedPartSize(
                     entity.getDeclaredSize(), entity.getPartSize(), totalParts, partNumber);
-            String clientCrc = clientPartChecksums.get(partNumber);
+            String storageCrc = s3Part.checksumCrc32c();
+            boolean hasStorageCrc = storageCrc != null && !storageCrc.isBlank();
 
-            boolean missingStorageChecksum = s3Properties.fullObjectChecksumEnabled()
-                    && (s3Part.checksumCrc32c() == null || s3Part.checksumCrc32c().isBlank());
-            boolean storageChecksumMismatch = s3Part.checksumCrc32c() != null
-                    && !s3Part.checksumCrc32c().isBlank()
-                    && !clientCrc.equals(s3Part.checksumCrc32c());
+            boolean missingStorageChecksum = s3Properties.fullObjectChecksumEnabled() && !hasStorageCrc;
 
-            if (s3Part.sizeBytes() != expectedPartSize
-                    || missingStorageChecksum
-                    || storageChecksumMismatch) {
+            if (s3Part.sizeBytes() != expectedPartSize || missingStorageChecksum) {
                 badParts.add(partNumber);
             } else {
-                partChecksums.add(new PartChecksum(clientCrc, s3Part.sizeBytes()));
-                String specCrc = s3Part.checksumCrc32c() != null && !s3Part.checksumCrc32c().isBlank()
-                        ? s3Part.checksumCrc32c()
-                        : clientCrc;
-                specs.add(new CompletedPartSpec(partNumber, s3Part.etag(), specCrc));
+                if (hasStorageCrc) {
+                    partChecksums.add(new PartChecksum(storageCrc, s3Part.sizeBytes()));
+                }
+                specs.add(new CompletedPartSpec(partNumber, s3Part.etag(), hasStorageCrc ? storageCrc : null));
             }
         }
 
@@ -253,6 +213,15 @@ public class CompleteUploadHandler {
             throw ApiException.checksumMismatch(
                     "Part checksum or size mismatch for parts " + badParts,
                     badParts);
+        }
+
+        if (!s3Properties.fullObjectChecksumEnabled()) {
+            // Provider cannot return per-part CRCs: parts were validated at upload
+            // via the CRC32C bound into the presigned PUT; only sizes and part count are
+            // verified here.
+            log.warn("Full-object CRC32C not verified by storage uploadId={}; verified part sizes/count only",
+                    entity.getUploadId());
+            return specs;
         }
 
         String computedComposite = Crc32cCombiner.combineBase64(partChecksums);

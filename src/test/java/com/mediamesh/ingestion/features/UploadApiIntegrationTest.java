@@ -94,9 +94,17 @@ class UploadApiIntegrationTest {
     void missingChecksumOnCompleteOrPresignReturns400ChecksumRequired() throws Exception {
         String userId = UUID.randomUUID().toString();
 
-        // /complete with no body -> CHECKSUM_REQUIRED
+        // /complete with no body -> VALIDATION_ERROR (HttpMessageNotReadableException)
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", UUID.randomUUID())
                         .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        // /complete with missing expectedChecksum -> CHECKSUM_REQUIRED
+        mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", UUID.randomUUID())
+                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CHECKSUM_REQUIRED"));
 
@@ -172,8 +180,8 @@ class UploadApiIntegrationTest {
                 new PartChecksum(crc1, part1Bytes.length),
                 new PartChecksum(crc2, part2Bytes.length)));
 
-        String part1Url = presignPart(userId, uploadId, 1, crc1);
-        putPresigned(part1Url, part1Bytes, crc1);
+        PresignedPart part1 = presignPart(userId, uploadId, 1, crc1);
+        putPresigned(part1, part1Bytes);
 
         // Resume listing returns uploaded parts with size, no presigned URLs
         mockMvc.perform(get("/api/v1/uploads/{uploadId}/parts", uploadId)
@@ -184,18 +192,14 @@ class UploadApiIntegrationTest {
                 .andExpect(jsonPath("$.uploadedParts[0].size").value(8L * MIB))
                 .andExpect(jsonPath("$.uploadedParts[0].url").doesNotExist());
 
-        String part2Url = presignPart(userId, uploadId, 2, crc2);
-        putPresigned(part2Url, part2Bytes, crc2);
+        PresignedPart part2 = presignPart(userId, uploadId, 2, crc2);
+        putPresigned(part2, part2Bytes);
 
         String completeBody = """
                 {
-                  "expectedChecksum": "%s",
-                  "parts": [
-                    {"partNumber": 1, "crc32c": "%s"},
-                    {"partNumber": 2, "crc32c": "%s"}
-                  ]
+                  "expectedChecksum": "%s"
                 }
-                """.formatted(fullCrc32c, crc1, crc2);
+                """.formatted(fullCrc32c);
 
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
                         .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
@@ -204,7 +208,7 @@ class UploadApiIntegrationTest {
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PROCESSING"))
                 .andExpect(jsonPath("$.verifiedSizeBytes").value(12L * MIB))
-                .andExpect(jsonPath("$.checksum").value(fullCrc32c))
+                .andExpect(jsonPath("$.checksum").doesNotExist())
                 .andExpect(jsonPath("$.etag").isNotEmpty());
 
         mockMvc.perform(delete("/api/v1/internal/media/{mediaId}", mediaId))
@@ -341,12 +345,12 @@ class UploadApiIntegrationTest {
         byte[] bytes = mp4Bytes(2 * MIB, (byte) 0x33);
         String crc = Crc32cCombiner.computeBase64(bytes);
 
-        String part1Url = presignPart(userId, uploadId, 1, crc);
-        putPresigned(part1Url, bytes, crc);
+        PresignedPart part1 = presignPart(userId, uploadId, 1, crc);
+        putPresigned(part1, bytes);
 
         String completeBody = """
-                {"expectedChecksum":"%s","parts":[{"partNumber":1,"crc32c":"%s"}]}
-                """.formatted(crc, crc);
+                {"expectedChecksum":"%s"}
+                """.formatted(crc);
 
         String completeKey = "complete-" + UUID.randomUUID();
         MvcResult firstComplete = mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
@@ -369,56 +373,7 @@ class UploadApiIntegrationTest {
                 .isEqualTo(firstComplete.getResponse().getContentAsString());
     }
 
-    @Test
-    void completeUploadRejectsMismatchedCompositeChecksumWithBadPartsEmpty() throws Exception {
-        String userId = UUID.randomUUID().toString();
-        String initBody = """
-                {
-                  "groupId": "%s",
-                  "libraryId": "%s",
-                  "fileName": "corrupted.mp4",
-                  "contentType": "video/mp4",
-                  "fileSizeBytes": %d
-                }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 12L * MIB);
-
-        MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(initBody))
-                .andExpect(status().isCreated())
-                .andReturn();
-
-        String uploadId = objectMapper.readTree(initResult.getResponse().getContentAsString())
-                .get("uploadId").asString();
-
-        byte[] p1 = mp4Bytes(8 * MIB, (byte) 0x11);
-        byte[] p2 = filledBytes(4 * MIB, (byte) 0x22);
-        String crc1 = Crc32cCombiner.computeBase64(p1);
-        String crc2 = Crc32cCombiner.computeBase64(p2);
-
-        putPresigned(presignPart(userId, uploadId, 1, crc1), p1, crc1);
-        putPresigned(presignPart(userId, uploadId, 2, crc2), p2, crc2);
-
-        String wrongChecksum = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3, 4});
-        mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "expectedChecksum": "%s",
-                                  "parts": [
-                                    {"partNumber": 1, "crc32c": "%s"},
-                                    {"partNumber": 2, "crc32c": "%s"}
-                                  ]
-                                }
-                                """.formatted(wrongChecksum, crc1, crc2)))
-                .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.code").value("COMPOSITE_CHECKSUM_INVALID"))
-                .andExpect(jsonPath("$.badParts").isEmpty());
-    }
-
-    private String presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {
+    private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/uploads/{uploadId}/parts/presign", uploadId)
                         .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -429,21 +384,25 @@ class UploadApiIntegrationTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.parts[0].headers['x-amz-checksum-crc32c']").value(crc32c))
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString())
-                .get("parts").get(0).get("url").asString();
+        JsonNode partNode = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("parts").get(0);
+        java.util.Map<String, String> headers = new java.util.HashMap<>();
+        partNode.get("headers").properties().forEach(entry -> headers.put(entry.getKey(), entry.getValue().asString()));
+        return new PresignedPart(partNode.get("url").asString(), headers);
     }
 
-    private void putPresigned(String url, byte[] bytes, String crc32c) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("x-amz-checksum-crc32c", crc32c)
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
-                .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+    private void putPresigned(PresignedPart part, byte[] bytes) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(part.url()))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+        part.headers().forEach(builder::header);
+        HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode())
                 .withFailMessage("Expected 2xx but got %d body=%s", response.statusCode(), response.body())
                 .isBetween(200, 299);
     }
+
+    private record PresignedPart(String url, java.util.Map<String, String> headers) {}
 
     private static byte[] mp4Bytes(int length, byte fill) {
         byte[] data = filledBytes(length, fill);

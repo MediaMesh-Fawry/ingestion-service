@@ -26,14 +26,8 @@ public final class PartGeometry {
      */
     public static void validateUploadRequest(
             long declaredSizeBytes, long maxObjectSizeBytes, String contentType) {
-        if (declaredSizeBytes <= 0) {
-            throw ApiException.of(ErrorCode.VALIDATION_ERROR, "fileSizeBytes must be greater than 0");
-        }
         if (declaredSizeBytes > maxObjectSizeBytes) {
             throw ApiException.maxObjectSizeExceeded(declaredSizeBytes, maxObjectSizeBytes);
-        }
-        if (contentType == null || contentType.isBlank()) {
-            throw ApiException.of(ErrorCode.VALIDATION_ERROR, "contentType must not be blank");
         }
         String normalized = normalizeMimeType(contentType);
         if (!isAllowedMediaMimeType(normalized)) {
@@ -67,10 +61,10 @@ public final class PartGeometry {
                     ErrorCode.VALIDATION_ERROR,
                     "Part number " + partNumber + " out of range 1.." + totalParts);
         }
-        if (partNumber < totalParts) {
+        if (partNumber < totalParts) {// normal part size for all but the last part
             return partSizeBytes;
         }
-        return declaredSizeBytes - ((long) (totalParts - 1) * partSizeBytes);
+        return declaredSizeBytes - ((long) (totalParts - 1) * partSizeBytes); // last part may be smaller
     }
 
     /**
@@ -101,7 +95,8 @@ public final class PartGeometry {
     }
 
     /**
-     * Returns recommended client upload concurrency based on part size to bound browser memory.
+     * Returns recommended client upload concurrency based on part size to bound
+     * browser memory.
      */
     public static int recommendedConcurrency(long partSizeBytes) {
         if (partSizeBytes <= 64L * MIB) {

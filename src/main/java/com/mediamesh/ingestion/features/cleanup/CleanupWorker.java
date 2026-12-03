@@ -155,7 +155,7 @@ public class CleanupWorker {
             if (metadata.isPresent()) {
                 try {
                     verified = objectIntegrityVerifier.verifyCommittedObject(
-                            entity, entity.getExpectedChecksum());
+                            entity, entity.getExpectedChecksum(), metadata.get());
                 } catch (ApiException ex) {
                     if (ex.getErrorCode() == ErrorCode.STORAGE_UNAVAILABLE) {
                         log.warn(

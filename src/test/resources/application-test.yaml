@@ -1,3 +1,9 @@
+storage:
+  s3:
+    full-object-checksum-enabled: false
+  cleanup:
+    enabled: false
+
 management:
   endpoint:
     health:

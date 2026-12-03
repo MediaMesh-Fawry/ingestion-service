@@ -18,6 +18,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -76,6 +77,19 @@ public class GlobalExceptionHandler {
             String field = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "parameter";
             details.add(new ValidationErrorDetail(field, violation.getMessage()));
         }
+        return buildResponse(ErrorCode.VALIDATION_ERROR, "One or more parameters are invalid.", details, request);
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ProblemDetail> handleMethodValidation(
+            HandlerMethodValidationException ex, HttpServletRequest request) {
+        List<ValidationErrorDetail> details = new ArrayList<>();
+        ex.getParameterValidationResults().forEach(result -> {
+            String paramName = result.getMethodParameter().getParameterName();
+            String field = paramName != null ? paramName : "parameter";
+            result.getResolvableErrors().forEach(error ->
+                    details.add(new ValidationErrorDetail(field, error.getDefaultMessage())));
+        });
         return buildResponse(ErrorCode.VALIDATION_ERROR, "One or more parameters are invalid.", details, request);
     }
 

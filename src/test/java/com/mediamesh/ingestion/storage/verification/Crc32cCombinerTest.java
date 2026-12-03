@@ -61,7 +61,7 @@ class Crc32cCombinerTest {
 
     @Test
     void validatesBase64Length() {
-        assertThatThrownBy(() -> Crc32cCombiner.normalizeAndValidateBase64("not-4-bytes"))
+        assertThatThrownBy(() -> Crc32cCombiner.requireValidBase64("not-4-bytes", "expectedChecksum"))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);

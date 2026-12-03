@@ -20,6 +20,7 @@ public record S3Properties(
         @DefaultValue("true") boolean pathStyleAccess,
         @DefaultValue("false") boolean fullObjectChecksumEnabled,
         @DefaultValue("20m") Duration presignTtl,
+        @DefaultValue("30s") Duration presignInflightTtl,
         @DefaultValue("24h") Duration uploadTtl,
         @DefaultValue("7d") Duration maxUploadLifetime,
         @DefaultValue("5497558138880") long maxObjectSizeBytes,

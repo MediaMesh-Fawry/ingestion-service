@@ -12,16 +12,21 @@ import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.config.S3Properties;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
+import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.PresignedPartUrl;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
+import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListPartsRequest;
@@ -31,6 +36,8 @@ import software.amazon.awssdk.services.s3.model.Part;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.paginators.ListPartsIterable;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedUploadPartRequest;
+import software.amazon.awssdk.services.s3.presigner.model.UploadPartPresignRequest;
 
 class S3ObjectStorageProviderTest {
 
@@ -47,6 +54,7 @@ class S3ObjectStorageProviderTest {
             true,
             true,
             Duration.ofMinutes(20),
+            Duration.ofSeconds(30),
             Duration.ofHours(24),
             Duration.ofDays(7),
             5_497_558_138_880L,
@@ -146,5 +154,75 @@ class S3ObjectStorageProviderTest {
         assertThat(parts).containsExactly(
                 new UploadedPart(1, 8_388_608L, "e1", "c1"),
                 new UploadedPart(2, 1024L, "e2", "c2"));
+    }
+
+    @Test
+    void presignPart_returnsSdkSignedHeadersExcludingHostAndContentLength() throws Exception {
+        PresignedUploadPartRequest presigned = mock(PresignedUploadPartRequest.class);
+        when(presigned.url()).thenReturn(URI.create("http://localhost:9000/mediamesh-raw/raw/g/m?sig=1").toURL());
+        when(presigned.signedHeaders()).thenReturn(Map.of(
+                "Host", List.of("localhost:9000"),
+                "Content-Length", List.of("1024"),
+                "x-amz-checksum-crc32c", List.of("crc1=="),
+                "x-amz-sdk-checksum-algorithm", List.of("CRC32C")));
+        when(s3Presigner.presignUploadPart(any(UploadPartPresignRequest.class))).thenReturn(presigned);
+
+        PresignedPartUrl result = provider.presignPart(
+                "mediamesh-raw", "raw/g/m", "u1", 1, 1024L, "crc1==", Duration.ofMinutes(5));
+
+        assertThat(result.headers())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        "x-amz-checksum-crc32c", "crc1==",
+                        "x-amz-sdk-checksum-algorithm", "CRC32C"));
+    }
+
+    @Test
+    void completeMultipart_omitsPartAndFullChecksumWhenFlagDisabled() {
+        S3Properties flagOff = new S3Properties(
+                "http://localhost:9000", null, "us-east-1", "access", "secret",
+                "mediamesh-raw", "mediamesh-processed", true, false,
+                Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
+                5_497_558_138_880L, 65_536);
+        S3ObjectStorageProvider flagOffProvider = new S3ObjectStorageProvider(s3Client, s3Presigner, flagOff);
+
+        when(s3Client.completeMultipartUpload(any(CompleteMultipartUploadRequest.class)))
+                .thenReturn(CompleteMultipartUploadResponse.builder().eTag("\"etag-final\"").build());
+
+        flagOffProvider.completeMultipart(
+                "mediamesh-raw",
+                "raw/g/m",
+                "upload-1",
+                List.of(new CompletedPartSpec(1, "etag1", "crc1")),
+                "expectedCrc");
+
+        ArgumentCaptor<CompleteMultipartUploadRequest> captor =
+                ArgumentCaptor.forClass(CompleteMultipartUploadRequest.class);
+        org.mockito.Mockito.verify(s3Client).completeMultipartUpload(captor.capture());
+        CompleteMultipartUploadRequest sent = captor.getValue();
+        assertThat(sent.checksumType()).isNull();
+        assertThat(sent.checksumCRC32C()).isNull();
+        assertThat(sent.multipartUpload().parts().get(0).checksumCRC32C()).isNull();
+    }
+
+    @Test
+    void completeMultipart_doesNotMisclassifyGeneric400MentioningChecksumAsChecksumMismatch() {
+        S3Exception generic400 = (S3Exception) S3Exception.builder()
+                .statusCode(400)
+                .awsErrorDetails(AwsErrorDetails.builder()
+                        .errorCode("InvalidRequest")
+                        .errorMessage("Unsupported checksum configuration parameter")
+                        .build())
+                .build();
+        when(s3Client.completeMultipartUpload(any(CompleteMultipartUploadRequest.class))).thenThrow(generic400);
+
+        assertThatThrownBy(() -> provider.completeMultipart(
+                        "mediamesh-raw",
+                        "raw/g/m",
+                        "upload-1",
+                        List.of(new CompletedPartSpec(1, "etag1", "crc1")),
+                        "expectedCrc"))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.STORAGE_UNAVAILABLE);
     }
 }

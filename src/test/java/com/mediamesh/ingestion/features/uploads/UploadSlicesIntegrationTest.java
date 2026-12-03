@@ -10,7 +10,6 @@ import com.mediamesh.ingestion.features.media.delete.DeleteMediaHandler;
 import com.mediamesh.ingestion.features.uploads.abort.AbortUploadHandler;
 import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadHandler;
 import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadRequest;
-import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadRequest.PartChecksumDto;
 import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadResponse;
 import com.mediamesh.ingestion.features.uploads.init.InitUploadHandler;
 import com.mediamesh.ingestion.features.uploads.init.InitUploadRequest;
@@ -116,7 +115,7 @@ class UploadSlicesIntegrationTest {
 
         PresignPartsResponse presign1 = presignPartsHandler.handle(
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc1))));
-        putPresigned(presign1.parts().get(0).url(), part1, crc1);
+        putPresigned(presign1.parts().get(0), part1);
 
         PartsBatchResponse batch = partsHandler.handle(allocated.uploadId(), userId);
         assertThat(batch.uploadedParts()).hasSize(1);
@@ -125,17 +124,15 @@ class UploadSlicesIntegrationTest {
 
         PresignPartsResponse presign2 = presignPartsHandler.handle(
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(2, crc2))));
-        putPresigned(presign2.parts().get(0).url(), part2, crc2);
+        putPresigned(presign2.parts().get(0), part2);
 
         CompleteUploadResponse committed = completeHandler.handle(
                 allocated.uploadId(),
                 userId,
-                new CompleteUploadRequest(fullCrc32c, List.of(
-                        new PartChecksumDto(1, crc1),
-                        new PartChecksumDto(2, crc2))));
+                new CompleteUploadRequest(fullCrc32c));
         assertThat(committed.verifiedSizeBytes()).isEqualTo(12L * MIB);
         assertThat(committed.etag()).isNotBlank();
-        assertThat(committed.checksum()).isEqualTo(fullCrc32c);
+        assertThat(committed.checksum()).isNull();
 
         StorageObjectEntity persisted = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
         assertThat(persisted.getStatus()).isEqualTo(StorageObjectStatus.COMMITTED);
@@ -173,9 +170,7 @@ class UploadSlicesIntegrationTest {
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc1))));
         putPresigned(presign1.parts().get(0).url(), part1, crc1);
 
-        CompleteUploadRequest completeReq = new CompleteUploadRequest(fullCrc, List.of(
-                new PartChecksumDto(1, crc1),
-                new PartChecksumDto(2, crc2)));
+        CompleteUploadRequest completeReq = new CompleteUploadRequest(fullCrc);
 
         assertThatThrownBy(() -> completeHandler.handle(allocated.uploadId(), userId, completeReq))
                 .isInstanceOf(ApiException.class)
@@ -198,41 +193,6 @@ class UploadSlicesIntegrationTest {
     }
 
     @Test
-    void compositeMismatchRollsBackWithoutCountingRetryAndAllowsFixedComplete() throws Exception {
-        UUID userId = UUID.randomUUID();
-        InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "composite-bug.mp4", null, "video/mp4", 8L * MIB));
-
-        byte[] part1 = mp4Bytes(8 * MIB, (byte) 0x33);
-        String realCrc = Crc32cCombiner.computeBase64(part1);
-        PresignPartsResponse presign = presignPartsHandler.handle(
-                allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, realCrc))));
-        putPresigned(presign.parts().get(0).url(), part1, realCrc);
-
-        String wrongExpected = Crc32cCombiner.computeBase64(new byte[] {9, 9, 9, 9});
-        CompleteUploadRequest badComposite = new CompleteUploadRequest(
-                wrongExpected, List.of(new PartChecksumDto(1, realCrc)));
-
-        assertThatThrownBy(() -> completeHandler.handle(allocated.uploadId(), userId, badComposite))
-                .isInstanceOf(ApiException.class)
-                .satisfies(e -> {
-                    ApiException ex = (ApiException) e;
-                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.COMPOSITE_CHECKSUM_INVALID);
-                    assertThat(ex.getProperties()).containsEntry("badParts", List.of());
-                });
-
-        StorageObjectEntity stillPending = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
-        assertThat(stillPending.getStatus()).isEqualTo(StorageObjectStatus.PENDING);
-        assertThat(stillPending.getChecksumMismatchCount()).isZero();
-
-        CompleteUploadResponse committed = completeHandler.handle(
-                allocated.uploadId(),
-                userId,
-                new CompleteUploadRequest(realCrc, List.of(new PartChecksumDto(1, realCrc))));
-        assertThat(committed.verifiedSizeBytes()).isEqualTo(8L * MIB);
-    }
-
-    @Test
     void completeWithSpoofedMediaHeaderFailsAndEnqueuesDeleteObject() throws Exception {
         UUID userId = UUID.randomUUID();
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
@@ -250,7 +210,7 @@ class UploadSlicesIntegrationTest {
         assertThatThrownBy(() -> completeHandler.handle(
                         allocated.uploadId(),
                         userId,
-                        new CompleteUploadRequest(crc, List.of(new PartChecksumDto(1, crc)))))
+                        new CompleteUploadRequest(crc)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_MEDIA_CONTAINER);
@@ -277,7 +237,7 @@ class UploadSlicesIntegrationTest {
         assertThatThrownBy(() -> completeHandler.handle(
                         allocated.uploadId(),
                         userId,
-                        new CompleteUploadRequest(dummyCrc, List.of(new PartChecksumDto(1, dummyCrc)))))
+                        new CompleteUploadRequest(dummyCrc)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.GONE);
@@ -313,7 +273,7 @@ class UploadSlicesIntegrationTest {
         putPresigned(presign.parts().get(0).url(), bytes, crc);
 
         CompleteUploadRequest completeReq = new CompleteUploadRequest(
-                crc, List.of(new PartChecksumDto(1, crc)));
+                crc);
 
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -344,6 +304,15 @@ class UploadSlicesIntegrationTest {
         assertThat(results.stream().filter(ErrorCode.class::isInstance).findFirst())
                 .hasValueSatisfying(code -> assertThat(code)
                         .isIn(ErrorCode.COMMIT_IN_PROGRESS, ErrorCode.CONFLICT));
+    }
+
+    private void putPresigned(PresignedPartDto part, byte[] bytes) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(part.url()))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+        part.headers().forEach(builder::header);
+        HttpResponse<Void> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+        assertThat(response.statusCode()).isBetween(200, 299);
     }
 
     private void putPresigned(String url, byte[] bytes, String crc32c) throws Exception {

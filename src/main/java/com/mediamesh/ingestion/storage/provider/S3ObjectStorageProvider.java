@@ -6,8 +6,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -100,10 +102,13 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
                     .uploadPartRequest(uploadPartRequest)
                     .build();
             PresignedUploadPartRequest presigned = s3Presigner.presignUploadPart(presignRequest);
-            return new PresignedPartUrl(
-                    presigned.url().toString(),
-                    Map.of("x-amz-checksum-crc32c", crc32c),
-                    expiresAt);
+            Map<String, String> requiredHeaders = presigned.signedHeaders().entrySet().stream()
+                    .filter(e -> !e.getKey().equalsIgnoreCase("host")
+                            && !e.getKey().equalsIgnoreCase("content-length"))
+                    .collect(Collectors.toUnmodifiableMap(
+                            e -> e.getKey().toLowerCase(Locale.ROOT),
+                            e -> String.join(",", e.getValue())));
+            return new PresignedPartUrl(presigned.url().toString(), requiredHeaders, expiresAt);
         } catch (SdkException ex) {
             log.error(
                     "Failed to presign part bucket={} key={} partNumber={}",
@@ -216,7 +221,9 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
                         var builder = CompletedPart.builder()
                                 .partNumber(part.partNumber())
                                 .eTag(stripQuotes(part.etag()));
-                        if (part.checksumCrc32c() != null && !part.checksumCrc32c().isBlank()) {
+                        if (s3Properties.fullObjectChecksumEnabled()
+                                && part.checksumCrc32c() != null
+                                && !part.checksumCrc32c().isBlank()) {
                             builder.checksumCRC32C(part.checksumCrc32c());
                         }
                         return builder.build();
@@ -409,17 +416,13 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
     }
 
     private static boolean isChecksumFailure(S3Exception ex) {
-        if (ex.statusCode() != 400) {
+        if (ex.statusCode() != 400 || ex.awsErrorDetails() == null) {
             return false;
         }
-        String code = ex.awsErrorDetails() != null ? ex.awsErrorDetails().errorCode() : "";
-        String msg = ex.awsErrorDetails() != null && ex.awsErrorDetails().errorMessage() != null
-                ? ex.awsErrorDetails().errorMessage()
-                : "";
+        String code = ex.awsErrorDetails().errorCode();
         return "BadDigest".equalsIgnoreCase(code)
                 || "InvalidDigest".equalsIgnoreCase(code)
-                || "XAmzContentChecksumMismatch".equalsIgnoreCase(code)
-                || msg.toLowerCase().contains("checksum");
+                || "XAmzContentChecksumMismatch".equalsIgnoreCase(code);
     }
 
     private static String stripQuotes(String value) {

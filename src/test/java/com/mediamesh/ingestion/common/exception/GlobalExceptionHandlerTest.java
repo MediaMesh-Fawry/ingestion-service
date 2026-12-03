@@ -2,6 +2,8 @@ package com.mediamesh.ingestion.common.exception;
 
 import com.mediamesh.ingestion.security.CorrelationIdFilter;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import org.junit.jupiter.api.AfterEach;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
@@ -129,6 +132,16 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.detail").value("An unexpected error occurred."));
     }
 
+    @Test
+    void methodParamValidation_returns400WithErrorsArray() throws Exception {
+        mockMvc.perform(get("/test/params").param("maxParts", "1001").param("marker", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errors").isArray())
+                .andExpect(jsonPath("$.errors.length()").value(2));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class TestController {
@@ -165,6 +178,12 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/boom")
         void boom() {
             throw new IllegalStateException("sensitive internal state");
+        }
+
+        @GetMapping("/params")
+        void params(
+                @RequestParam(required = false) @Min(1) Integer marker,
+                @RequestParam(defaultValue = "1000") @Min(1) @Max(1000) int maxParts) {
         }
     }
 

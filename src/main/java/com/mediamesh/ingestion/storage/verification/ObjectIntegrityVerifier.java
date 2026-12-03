@@ -26,7 +26,15 @@ public class ObjectIntegrityVerifier {
     public VerifiedObject verifyCommittedObject(StorageObjectEntity entity, String expectedChecksum) {
         ObjectMetadata metadata = objectStorageProvider.headObject(entity.getBucket(), entity.getObjectKey())
                 .orElseThrow(() -> ApiException.storageUnavailable("Completed object could not be verified", null));
+        return verifyCommittedObject(entity, expectedChecksum, metadata);
+    }
 
+    /**
+     * Verifies final object size, full-object CRC32C checksum against {@code expectedChecksum},
+     * and container magic-byte signature using pre-fetched {@link ObjectMetadata}.
+     */
+    public VerifiedObject verifyCommittedObject(
+            StorageObjectEntity entity, String expectedChecksum, ObjectMetadata metadata) {
         if (metadata.sizeBytes() != entity.getDeclaredSize()) {
             throw ApiException.sizeMismatch(entity.getDeclaredSize(), metadata.sizeBytes());
         }
@@ -49,12 +57,9 @@ public class ObjectIntegrityVerifier {
                 entity.getBucket(), entity.getObjectKey(), 0L, maxEnd);
         MediaSignatureVerifier.verify(entity.getContentType(), headerBytes);
 
-        String authoritativeChecksum = metadata.checksumCrc32c() != null
-                ? metadata.checksumCrc32c()
-                : expectedChecksum;
-        String finalChecksum = authoritativeChecksum != null ? authoritativeChecksum : metadata.etag();
-        String algorithm = authoritativeChecksum != null ? "CRC32C" : null;
-        return new VerifiedObject(metadata.sizeBytes(), metadata.etag(), finalChecksum, algorithm);
+        String verifiedChecksum = metadata.checksumCrc32c();
+        String algorithm = verifiedChecksum != null ? "CRC32C" : null;
+        return new VerifiedObject(metadata.sizeBytes(), metadata.etag(), verifiedChecksum, algorithm);
     }
 
     /** Verified metadata of a committed object. */

@@ -1,6 +1,9 @@
 package com.mediamesh.ingestion.features.uploads.parts;
 
 import com.mediamesh.ingestion.security.IdentityHeaderResolver;
+import com.mediamesh.ingestion.storage.PartGeometry;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -26,8 +29,8 @@ public class GetUploadPartsController {
     public ResponseEntity<PartsBatchResponse> listUploadedParts(
             @RequestHeader(IdentityHeaderResolver.USER_ID_HEADER) String userIdHeader,
             @PathVariable UUID uploadId,
-            @RequestParam(required = false) Integer partNumberMarker,
-            @RequestParam(defaultValue = "1000") int maxParts) {
+            @RequestParam(required = false) @Min(1) Integer partNumberMarker,
+            @RequestParam(defaultValue = "1000") @Min(1) @Max(PartGeometry.MAX_LIST_PARTS_PAGE) int maxParts) {
         UUID userId = IdentityHeaderResolver.parseUserId(userIdHeader);
         PartsBatchResponse response = handler.handle(uploadId, userId, partNumberMarker, maxParts);
 

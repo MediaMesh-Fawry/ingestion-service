@@ -42,29 +42,6 @@ public final class Crc32cCombiner {
     }
 
     /**
-     * Validates that a client-supplied checksum is a valid Base64-encoded 32-bit CRC32C
-     * and returns its canonical Base64 representation.
-     */
-    public static String normalizeAndValidateBase64(String base64) {
-        if (base64 == null || base64.isBlank()) {
-            return null;
-        }
-        try {
-            byte[] decoded = Base64.getDecoder().decode(base64.trim());
-            if (decoded.length != 4) {
-                throw ApiException.of(
-                        ErrorCode.VALIDATION_ERROR,
-                        "expectedChecksum must be a Base64-encoded 4-byte CRC32C value");
-            }
-            return Base64.getEncoder().encodeToString(decoded);
-        } catch (IllegalArgumentException ex) {
-            throw ApiException.of(
-                    ErrorCode.VALIDATION_ERROR,
-                    "expectedChecksum is not valid Base64");
-        }
-    }
-
-    /**
      * Computes Base64-encoded CRC32C for an in-memory byte array.
      */
     public static String computeBase64(byte[] data) {

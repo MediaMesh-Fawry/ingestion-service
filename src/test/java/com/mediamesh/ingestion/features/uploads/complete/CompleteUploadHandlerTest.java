@@ -12,7 +12,6 @@ import static org.mockito.Mockito.when;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.config.S3Properties;
-import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadRequest.PartChecksumDto;
 import com.mediamesh.ingestion.storage.events.EventPublisher;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
@@ -47,7 +46,7 @@ class CompleteUploadHandlerTest {
     private final S3Properties s3Properties = new S3Properties(
             "http://localhost:9000", null, "us-east-1", "a", "s",
             "mediamesh-raw", "mediamesh-processed", true, true,
-            Duration.ofMinutes(20), Duration.ofHours(24), Duration.ofDays(7),
+            Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
             5_497_558_138_880L, 65_536);
     private final TransactionTemplate txTemplate = new TransactionTemplate(new PlatformTransactionManager() {
         @Override
@@ -67,20 +66,18 @@ class CompleteUploadHandlerTest {
             objectRepo, cleanupRepo, storageProvider, integrityVerifier, s3Properties, txTemplate, eventPublisher);
 
     @Test
-    void partCrcMismatchRollsBackOnFirstTwoAndAbortsOnThird() {
+    void partSizeMismatchRollsBackOnFirstTwoAndAbortsOnThird() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         String s3Crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
-        String wrongClientCrc = Crc32cCombiner.computeBase64(new byte[] {9, 9, 9});
 
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
-        when(objectRepo.claimForCommit(eq(uploadId), eq(wrongClientCrc), any())).thenReturn(1);
+        when(objectRepo.claimForCommit(eq(uploadId), eq(s3Crc), any())).thenReturn(1);
         when(storageProvider.listParts("mediamesh-raw", entity.getObjectKey(), "mp-1"))
-                .thenReturn(List.of(new UploadedPart(1, 8 * MIB, "e1", s3Crc)));
+                .thenReturn(List.of(new UploadedPart(1, 4 * MIB, "e1", s3Crc)));
 
-        CompleteUploadRequest req = new CompleteUploadRequest(
-                wrongClientCrc, List.of(new PartChecksumDto(1, wrongClientCrc)));
+        CompleteUploadRequest req = new CompleteUploadRequest(s3Crc);
 
         // Attempt 1 (count=0 -> 1): rolls back, does not fail/abort
         assertThatThrownBy(() -> handler.handle(uploadId, userId, req))
@@ -128,7 +125,7 @@ class CompleteUploadHandlerTest {
                 eq(StorageObjectStatus.FAILED),
                 any())).thenReturn(1);
 
-        CompleteUploadRequest req = new CompleteUploadRequest(crc, List.of(new PartChecksumDto(1, crc)));
+        CompleteUploadRequest req = new CompleteUploadRequest(crc);
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, req))
                 .isInstanceOf(ApiException.class)
@@ -139,6 +136,65 @@ class CompleteUploadHandlerTest {
         ArgumentCaptor<StorageCleanupEntity> captor = ArgumentCaptor.forClass(StorageCleanupEntity.class);
         verify(cleanupRepo).save(captor.capture());
         assertThat(captor.getValue().getKind()).isEqualTo(CleanupKind.DELETE_OBJECT);
+    }
+
+    @Test
+    void fullObjectChecksumEnabledAllowsOmittingClientPartsAndUsesStorageChecksums() {
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+
+        StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
+        when(objectRepo.claimForCommit(eq(uploadId), eq(crc), any())).thenReturn(1);
+        when(storageProvider.listParts("mediamesh-raw", entity.getObjectKey(), "mp-1"))
+                .thenReturn(List.of(new UploadedPart(1, 8 * MIB, "e1", crc)));
+        when(integrityVerifier.verifyCommittedObject(entity, crc))
+                .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", crc, "CRC32C"));
+        when(objectRepo.markCommittedWithActualSize(eq(uploadId), eq(8 * MIB), eq("e1-1"), eq(crc), eq("CRC32C"), any()))
+                .thenReturn(1);
+
+        CompleteUploadResponse response = handler.handle(uploadId, userId, new CompleteUploadRequest(crc));
+
+        assertThat(response.checksum()).isEqualTo(crc);
+        assertThat(response.verifiedSizeBytes()).isEqualTo(8 * MIB);
+    }
+
+    @Test
+    void fullObjectChecksumDisabledCompletesWithoutClientPartsAndOmitsPartCrc() {
+        S3Properties flagOff = new S3Properties(
+                "http://localhost:9000", null, "us-east-1", "a", "s",
+                "mediamesh-raw", "mediamesh-processed", true, false,
+                Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
+                5_497_558_138_880L, 65_536);
+        CompleteUploadHandler flagOffHandler = new CompleteUploadHandler(
+                objectRepo, cleanupRepo, storageProvider, integrityVerifier, flagOff, txTemplate, eventPublisher);
+
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+
+        // Storage returns no part CRC (flag off): completes with null spec CRC, sizes verified only
+        StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
+        when(objectRepo.claimForCommit(eq(uploadId), eq(crc), any())).thenReturn(1);
+        when(storageProvider.listParts("mediamesh-raw", entity.getObjectKey(), "mp-1"))
+                .thenReturn(List.of(new UploadedPart(1, 8 * MIB, "e1", null)));
+        when(integrityVerifier.verifyCommittedObject(entity, crc))
+                .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", null, null));
+        when(objectRepo.markCommittedWithActualSize(eq(uploadId), eq(8 * MIB), eq("e1-1"), eq(null), eq(null), any()))
+                .thenReturn(1);
+
+        CompleteUploadResponse response = flagOffHandler.handle(
+                uploadId, userId, new CompleteUploadRequest(crc));
+
+        assertThat(response.checksum()).isNull();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ObjectStorageProvider.CompletedPartSpec>> specsCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(storageProvider).completeMultipart(
+                eq("mediamesh-raw"), eq(entity.getObjectKey()), eq("mp-1"), specsCaptor.capture(), eq(crc));
+        assertThat(specsCaptor.getValue().get(0).checksumCrc32c()).isNull();
     }
 
     private static StorageObjectEntity sampleEntity(UUID uploadId, UUID userId, int mismatchCount) {

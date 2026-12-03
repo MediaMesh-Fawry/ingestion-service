@@ -36,6 +36,7 @@ class ObjectIntegrityVerifierTest {
             true,
             true,
             Duration.ofMinutes(20),
+            Duration.ofSeconds(30),
             Duration.ofHours(24),
             Duration.ofDays(7),
             5_497_558_138_880L,
@@ -116,6 +117,27 @@ class ObjectIntegrityVerifierTest {
                 .isInstanceOf(ApiException.class)
                 .extracting(ex -> ((ApiException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
+    }
+
+    @Test
+    void verifyCommittedObject_flagOffAndNoStorageChecksum_doesNotPersistUnverifiedClientChecksum() {
+        S3Properties flagOffProperties = new S3Properties(
+                "http://localhost:9000", null, "us-east-1", "access", "secret",
+                "mediamesh-raw", "mediamesh-processed", true, false,
+                Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
+                5_497_558_138_880L, 65_536);
+        ObjectIntegrityVerifier flagOffVerifier = new ObjectIntegrityVerifier(storageProvider, flagOffProperties);
+
+        StorageObjectEntity entity = sampleEntity();
+        when(storageProvider.readByteRange(eq("mediamesh-raw"), eq(entity.getObjectKey()), eq(0L), anyLong()))
+                .thenReturn(new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
+
+        VerifiedObject verified = flagOffVerifier.verifyCommittedObject(
+                entity, "client-only-crc", new ObjectMetadata(1024L, "etag-1", null));
+        assertThat(verified.sizeBytes()).isEqualTo(1024L);
+        assertThat(verified.etag()).isEqualTo("etag-1");
+        assertThat(verified.checksum()).isNull();
+        assertThat(verified.checksumAlgorithm()).isNull();
     }
 
     private static StorageObjectEntity sampleEntity() {

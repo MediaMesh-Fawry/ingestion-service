@@ -1,7 +1,5 @@
 package com.mediamesh.ingestion.features.uploads.parts;
 
-import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.config.S3Properties;
 import com.mediamesh.ingestion.features.uploads.parts.PartsBatchResponse.UploadedPartDto;
 import com.mediamesh.ingestion.storage.PartGeometry;
@@ -35,12 +33,6 @@ public class GetUploadPartsHandler {
 
     public PartsBatchResponse handle(
             UUID uploadId, UUID userId, Integer partNumberMarker, int maxParts) {
-        if (maxParts < 1 || maxParts > PartGeometry.MAX_LIST_PARTS_PAGE) {
-            throw ApiException.of(
-                    ErrorCode.VALIDATION_ERROR,
-                    "maxParts must be between 1 and " + PartGeometry.MAX_LIST_PARTS_PAGE);
-        }
-
         StorageObjectEntity entity = UploadSupport.requireOwnedUpload(storageObjectRepository, uploadId, userId);
 
         Instant now = Instant.now();
