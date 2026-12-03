@@ -15,13 +15,14 @@ import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 
 /**
- * Provides Testcontainers-backed PostgreSQL, Redis, and MinIO instances for integration tests.
+ * Provides Testcontainers-backed PostgreSQL, Redis, and RUSTFS instances for
+ * integration tests.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
-    private static final String MINIO_USER = "ingestion";
-    private static final String MINIO_PASSWORD = "ingestion";
+    private static final String RUSTFS_USER = "ingestion";
+    private static final String RUSTFS_PASSWORD = "ingestion";
 
     @Bean
     @ServiceConnection
@@ -39,8 +40,8 @@ public class TestcontainersConfiguration {
     @Bean
     GenericContainer<?> s3Container() {
         return new GenericContainer<>(DockerImageName.parse("rustfs/rustfs:latest"))
-                .withEnv("RUSTFS_ACCESS_KEY", MINIO_USER)
-                .withEnv("RUSTFS_SECRET_KEY", MINIO_PASSWORD)
+                .withEnv("RUSTFS_ACCESS_KEY", RUSTFS_USER)
+                .withEnv("RUSTFS_SECRET_KEY", RUSTFS_PASSWORD)
                 .withEnv("RUSTFS_CONSOLE_ENABLE", "false")
                 .withExposedPorts(9000)
                 .waitingFor(Wait.forListeningPort());
@@ -52,15 +53,15 @@ public class TestcontainersConfiguration {
             String endpoint = "http://" + s3Container.getHost() + ":" + s3Container.getMappedPort(9000);
             registry.add("storage.s3.endpoint", () -> endpoint);
             registry.add("storage.s3.public-endpoint", () -> endpoint);
-            registry.add("storage.s3.access-key", () -> MINIO_USER);
-            registry.add("storage.s3.secret-key", () -> MINIO_PASSWORD);
+            registry.add("storage.s3.access-key", () -> RUSTFS_USER);
+            registry.add("storage.s3.secret-key", () -> RUSTFS_PASSWORD);
             registry.add("storage.s3.path-style-access", () -> "true");
             registry.add("storage.s3.full-object-checksum-enabled", () -> "false");
         };
     }
 
     @Bean
-    ApplicationRunner minioBucketInitializer(S3Client s3Client, S3Properties s3Properties) {
+    ApplicationRunner rustfsBucketInitializer(S3Client s3Client, S3Properties s3Properties) {
         return args -> {
             ensureBucket(s3Client, s3Properties.rawBucket());
             ensureBucket(s3Client, s3Properties.processedBucket());

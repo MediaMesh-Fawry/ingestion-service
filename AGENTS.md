@@ -1,6 +1,6 @@
 # AGENTS.md — MediaMesh Ingestion Service
 
-Unified **Ingestion & Storage Service** for **MediaMesh** (Java 21, Spring Boot 4.2.0, Maven, PostgreSQL + Flyway, RabbitMQ, Redis, S3/MinIO).
+Unified **Ingestion & Storage Service** for **MediaMesh** (Java 21, Spring Boot 4.2.0, Maven, PostgreSQL + Flyway, RabbitMQ, Redis, S3/Rustfs).
 
 ## Workflow & Commands
 
