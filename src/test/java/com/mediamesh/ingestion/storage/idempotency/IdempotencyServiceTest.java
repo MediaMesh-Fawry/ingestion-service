@@ -12,7 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.IdempotencyProperties;
+import com.mediamesh.ingestion.common.config.IdempotencyProperties;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;

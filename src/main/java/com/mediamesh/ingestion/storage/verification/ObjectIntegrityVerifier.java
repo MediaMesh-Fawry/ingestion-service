@@ -1,7 +1,7 @@
 package com.mediamesh.ingestion.storage.verification;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;

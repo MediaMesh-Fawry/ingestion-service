@@ -11,8 +11,8 @@ import static org.mockito.Mockito.when;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
-import com.mediamesh.ingestion.storage.events.EventPublisher;
+import com.mediamesh.ingestion.common.config.S3Properties;
+import com.mediamesh.ingestion.messaging.EventPublisher;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;

@@ -1,7 +1,7 @@
 package com.mediamesh.ingestion.storage.provider;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;

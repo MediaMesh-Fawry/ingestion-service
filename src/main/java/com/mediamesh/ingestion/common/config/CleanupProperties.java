@@ -1,5 +1,6 @@
-package com.mediamesh.ingestion.features.cleanup;
+package com.mediamesh.ingestion.common.config;
 
+import com.mediamesh.ingestion.features.cleanup.CleanupWorker;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;

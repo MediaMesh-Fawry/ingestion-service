@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.config;
+package com.mediamesh.ingestion.common.config;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;

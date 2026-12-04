@@ -11,7 +11,7 @@ import static org.mockito.Mockito.verify;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.IdempotencyProperties;
+import com.mediamesh.ingestion.common.config.IdempotencyProperties;
 import com.mediamesh.ingestion.security.IdentityHeaderResolver;
 import java.net.URI;
 import java.time.Duration;

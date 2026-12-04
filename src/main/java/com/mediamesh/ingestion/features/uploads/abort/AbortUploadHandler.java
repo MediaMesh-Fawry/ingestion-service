@@ -1,7 +1,7 @@
 package com.mediamesh.ingestion.features.uploads.abort;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.storage.UploadSupport;
+import com.mediamesh.ingestion.features.uploads.UploadSupport;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;

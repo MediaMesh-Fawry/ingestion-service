@@ -1,7 +1,7 @@
 package com.mediamesh.ingestion.features.uploads.init;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;

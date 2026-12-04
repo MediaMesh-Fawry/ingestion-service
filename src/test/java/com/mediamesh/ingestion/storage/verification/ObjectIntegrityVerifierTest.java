@@ -9,7 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;

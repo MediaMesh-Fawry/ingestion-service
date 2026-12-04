@@ -23,6 +23,33 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       timeout: 2s
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:amqp://admin:admin@localhost:5672}
+
+    # Publisher Reliability
+    publisher-confirm-type: correlated
+    publisher-returns: true
+
+    template:
+      mandatory: true
+
+    # Connection Reliability
+    connection-timeout: 5s
+
+    # Consumer Configuration
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+        prefetch: 10
+        concurrency: 2
+        max-concurrency: 5
+        retry:
+          enabled: true
+          max-retries: 2
+          initial-interval: 1s
+          multiplier: 2.0
+          max-interval: 4s
 
 storage:
   s3:
@@ -52,6 +79,14 @@ storage:
     ttl: ${STORAGE_IDEMPOTENCY_TTL:24h}
     lock-ttl: ${STORAGE_IDEMPOTENCY_LOCK_TTL:60s}
     max-key-length: ${STORAGE_IDEMPOTENCY_MAX_KEY_LENGTH:255}
+  outbox:
+    enabled: true
+    poll-interval: 1s
+    batch-size: 50
+    max-attempts: 10
+    confirm-timeout: 5s
+    base-backoff: 2s
+    max-backoff: 60s
 
 management:
   endpoints:

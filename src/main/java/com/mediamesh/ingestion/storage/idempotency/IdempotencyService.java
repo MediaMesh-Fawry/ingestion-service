@@ -2,7 +2,7 @@ package com.mediamesh.ingestion.storage.idempotency;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.IdempotencyProperties;
+import com.mediamesh.ingestion.common.config.IdempotencyProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

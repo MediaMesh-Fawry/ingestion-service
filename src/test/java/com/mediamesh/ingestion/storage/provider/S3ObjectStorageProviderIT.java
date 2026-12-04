@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.mediamesh.ingestion.TestcontainersConfiguration;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompleteMultipartResult;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;

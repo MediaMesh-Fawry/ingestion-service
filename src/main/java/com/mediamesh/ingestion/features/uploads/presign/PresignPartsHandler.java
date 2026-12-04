@@ -2,11 +2,11 @@ package com.mediamesh.ingestion.features.uploads.presign;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.features.uploads.PresignedPartDto;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.PartPresignSpec;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.UploadSupport;
+import com.mediamesh.ingestion.features.uploads.UploadSupport;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;

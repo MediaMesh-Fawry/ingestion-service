@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.config;
+package com.mediamesh.ingestion.common.config;
 
 import java.net.URI;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

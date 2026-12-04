@@ -1,7 +1,7 @@
 package com.mediamesh.ingestion.features.uploads.presign;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import java.util.Collections;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;

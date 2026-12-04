@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.features;
+package com.mediamesh.ingestion.features.uploads;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.mediamesh.ingestion.TestcontainersConfiguration;
+import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
 import com.mediamesh.ingestion.security.IdentityHeaderResolver;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner.PartChecksum;
@@ -44,6 +45,9 @@ class UploadApiIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -371,6 +375,15 @@ class UploadApiIntegrationTest {
 
         assertThat(replayComplete.getResponse().getContentAsString())
                 .isEqualTo(firstComplete.getResponse().getContentAsString());
+
+        UUID mediaId = UUID.fromString(objectMapper
+                .readTree(firstComplete.getResponse().getContentAsString())
+                .get("mediaId")
+                .asString());
+        assertThat(outboxEventRepository.findAll().stream()
+                        .filter(e -> mediaId.equals(e.getAggregateId()) && "MEDIA_UPLOADED".equals(e.getEventType()))
+                        .count())
+                .isEqualTo(1);
     }
 
     private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {

@@ -3,7 +3,7 @@ package com.mediamesh.ingestion.features.cleanup;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.mediamesh.ingestion.TestcontainersConfiguration;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.features.uploads.init.InitUploadHandler;
 import com.mediamesh.ingestion.features.uploads.init.InitUploadRequest;
 import com.mediamesh.ingestion.features.uploads.init.InitUploadResponse;

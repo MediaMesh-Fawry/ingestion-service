@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.config;
+package com.mediamesh.ingestion.common.config;
 
 import com.mediamesh.ingestion.storage.idempotency.Idempotent;
 import io.swagger.v3.oas.models.OpenAPI;

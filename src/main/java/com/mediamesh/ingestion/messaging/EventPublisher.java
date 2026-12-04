@@ -1,10 +1,10 @@
-package com.mediamesh.ingestion.storage.events;
+package com.mediamesh.ingestion.messaging;
 
 import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Extension point for publishing domain events after verified storage state changes.
+ * Extension point for publishing domain events inside storage transactions.
  */
 public interface EventPublisher {
 
@@ -16,12 +16,14 @@ public interface EventPublisher {
             UUID mediaId,
             UUID groupId,
             UUID libraryId,
-            UUID userId,
-            String bucket,
-            String objectKey,
-            String contentType,
-            long sizeBytes,
-            String checksum) {}
+            UUID uploadedByUserId,
+            String title,
+            String fileName,
+            String mimeType,
+            long fileSizeBytes,
+            String rawBucket,
+            String rawObjectKey,
+            String correlationId) {}
 
     record MediaDeletedEvent(UUID mediaId, UUID groupId, Instant deletedAt) {}
 }

@@ -1,10 +1,10 @@
 package com.mediamesh.ingestion.features.media.delete;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.events.EventPublisher;
-import com.mediamesh.ingestion.storage.events.EventPublisher.MediaDeletedEvent;
+import com.mediamesh.ingestion.messaging.EventPublisher;
+import com.mediamesh.ingestion.messaging.EventPublisher.MediaDeletedEvent;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
@@ -19,7 +19,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Handles idempotent soft deletion of committed media and enqueues raw + processed S3 cleanup.
+ * Handles idempotent soft deletion of committed media and enqueues raw +
+ * processed S3 cleanup.
  */
 @Slf4j
 @Service

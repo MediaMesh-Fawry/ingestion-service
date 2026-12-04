@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.config;
+package com.mediamesh.ingestion.common.config;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;

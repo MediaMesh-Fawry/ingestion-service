@@ -1,9 +1,9 @@
 package com.mediamesh.ingestion.features.uploads.parts;
 
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.features.uploads.parts.PartsBatchResponse.UploadedPartDto;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.UploadSupport;
+import com.mediamesh.ingestion.features.uploads.UploadSupport;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;

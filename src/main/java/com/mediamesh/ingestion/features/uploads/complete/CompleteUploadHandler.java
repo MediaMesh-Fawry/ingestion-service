@@ -2,11 +2,12 @@ package com.mediamesh.ingestion.features.uploads.complete;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.UploadSupport;
-import com.mediamesh.ingestion.storage.events.EventPublisher;
-import com.mediamesh.ingestion.storage.events.EventPublisher.MediaUploadedEvent;
+import com.mediamesh.ingestion.features.uploads.UploadSupport;
+import com.mediamesh.ingestion.messaging.EventPublisher;
+import com.mediamesh.ingestion.messaging.EventPublisher.MediaUploadedEvent;
+import com.mediamesh.ingestion.security.CorrelationIdFilter;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
@@ -114,29 +115,36 @@ public class CompleteUploadHandler {
         }
 
         Instant committedAt = Instant.now();
-        boolean committed = Boolean.TRUE
-                .equals(transactionTemplate.execute(status -> storageObjectRepository.markCommittedWithActualSize(
-                        uploadId,
-                        verified.sizeBytes(),
-                        verified.etag(),
-                        verified.checksum(),
-                        verified.checksumAlgorithm(),
-                        committedAt) == 1));
+        String correlationId = CorrelationIdFilter.getCurrentCorrelationId();
+        boolean committed = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            int updated = storageObjectRepository.markCommittedWithActualSize(
+                    uploadId,
+                    verified.sizeBytes(),
+                    verified.etag(),
+                    verified.checksum(),
+                    verified.checksumAlgorithm(),
+                    committedAt);
+            if (updated != 1) {
+                return false;
+            }
+            eventPublisher.mediaUploaded(new MediaUploadedEvent(
+                    entity.getMediaId(),
+                    entity.getGroupId(),
+                    entity.getLibraryId(),
+                    entity.getUserId(),
+                    entity.getTitle(),
+                    entity.getFileName(),
+                    entity.getContentType(),
+                    verified.sizeBytes(),
+                    entity.getBucket(),
+                    entity.getObjectKey(),
+                    correlationId));
+            return true;
+        }));
 
         if (!committed) {
             throw ApiException.conflict("Upload state changed concurrently during commit");
         }
-
-        eventPublisher.mediaUploaded(new MediaUploadedEvent(
-                entity.getMediaId(),
-                entity.getGroupId(),
-                entity.getLibraryId(),
-                entity.getUserId(),
-                entity.getBucket(),
-                entity.getObjectKey(),
-                entity.getContentType(),
-                verified.sizeBytes(),
-                verified.checksum()));
 
         log.info(
                 "Committed uploadId={} mediaId={} verifiedSizeBytes={} checksumAlgorithm={}",

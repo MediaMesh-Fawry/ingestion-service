@@ -1,9 +1,10 @@
 package com.mediamesh.ingestion.features.cleanup;
 
+import com.mediamesh.ingestion.common.config.CleanupProperties;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.storage.events.EventPublisher;
-import com.mediamesh.ingestion.storage.events.EventPublisher.MediaUploadedEvent;
+import com.mediamesh.ingestion.messaging.EventPublisher;
+import com.mediamesh.ingestion.messaging.EventPublisher.MediaUploadedEvent;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
@@ -182,16 +183,16 @@ public class CleanupWorker {
                                 finalVerified.checksumAlgorithm(),
                                 Instant.now()) == 1));
                 if (committed) {
-                    eventPublisher.mediaUploaded(new MediaUploadedEvent(
-                            entity.getMediaId(),
-                            entity.getGroupId(),
-                            entity.getLibraryId(),
-                            entity.getUserId(),
-                            entity.getBucket(),
-                            entity.getObjectKey(),
-                            entity.getContentType(),
-                            finalVerified.sizeBytes(),
-                            finalVerified.checksum()));
+//                    eventPublisher.mediaUploaded(new MediaUploadedEvent(
+//                            entity.getMediaId(),
+//                            entity.getGroupId(),
+//                            entity.getLibraryId(),
+//                            entity.getUserId(),
+//                            entity.getBucket(),
+//                            entity.getObjectKey(),
+//                            entity.getContentType(),
+//                            finalVerified.sizeBytes(),
+//                            finalVerified.checksum()));
                     recovered++;
                     log.info("Recovered stuck commit uploadId={} -> COMMITTED", entity.getUploadId());
                 }

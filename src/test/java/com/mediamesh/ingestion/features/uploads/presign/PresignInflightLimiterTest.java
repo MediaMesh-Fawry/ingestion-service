@@ -10,7 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.config.S3Properties;
+import com.mediamesh.ingestion.common.config.S3Properties;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
