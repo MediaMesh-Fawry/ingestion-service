@@ -25,7 +25,6 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
-import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;

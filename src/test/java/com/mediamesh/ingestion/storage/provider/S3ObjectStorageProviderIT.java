@@ -4,11 +4,8 @@ import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.mediamesh.ingestion.TestcontainersConfiguration;
-import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
@@ -78,7 +75,8 @@ class S3ObjectStorageProviderIT {
         assertThat(part1Url.expiresAt()).isAfter(Instant.now());
 
         // Mismatched Content-Length is rejected at the storage edge
-        HttpResponse<String> badSizeResponse = putPresignedPartRaw(part1Url.url(), filledBytes(1024, (byte) 0x11), crc1);
+        HttpResponse<String> badSizeResponse = putPresignedPartRaw(part1Url.url(), filledBytes(1024, (byte) 0x11),
+                crc1);
         assertThat(badSizeResponse.statusCode()).isBetween(400, 499);
 
         // Corrupted bytes with signed CRC32C header are rejected at the storage edge
@@ -151,10 +149,10 @@ class S3ObjectStorageProviderIT {
 
         s3Client.putObject(
                 PutObjectRequest.builder().bucket(bucket).key(keyA).build(),
-                RequestBody.fromBytes(new byte[] {1, 2, 3}));
+                RequestBody.fromBytes(new byte[] { 1, 2, 3 }));
         s3Client.putObject(
                 PutObjectRequest.builder().bucket(bucket).key(keyB).build(),
-                RequestBody.fromBytes(new byte[] {4, 5, 6}));
+                RequestBody.fromBytes(new byte[] { 4, 5, 6 }));
 
         assertThat(storageProvider.headObject(bucket, keyA)).isPresent();
         assertThat(storageProvider.headObject(bucket, keyB)).isPresent();

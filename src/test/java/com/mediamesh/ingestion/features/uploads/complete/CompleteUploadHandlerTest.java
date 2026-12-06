@@ -30,7 +30,6 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
-import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier;
 import com.mediamesh.ingestion.storage.verification.UploadedPartsVerifier;
 import java.time.Duration;

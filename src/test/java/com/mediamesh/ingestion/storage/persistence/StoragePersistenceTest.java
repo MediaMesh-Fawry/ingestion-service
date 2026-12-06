@@ -56,7 +56,6 @@ class StoragePersistenceTest {
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isNotNull();
 
-        Instant now = Instant.now();
         int pendingRows = transactionTemplate.execute(
                 status -> storageObjectRepository.markPendingWithProviderUploadId(uploadId, "mp-123"));
         assertThat(pendingRows).isEqualTo(1);
@@ -144,8 +143,7 @@ class StoragePersistenceTest {
                 .expiresAt(now.plus(1, ChronoUnit.HOURS))
                 .build());
 
-        List<StorageObjectEntity> expired =
-                storageObjectRepository.findExpiredPending(now, PageRequest.of(0, 10));
+        List<StorageObjectEntity> expired = storageObjectRepository.findExpiredPending(now, PageRequest.of(0, 10));
         assertThat(expired).extracting(StorageObjectEntity::getUploadId).contains(expiredUploadId);
 
         List<StorageObjectEntity> stuck = storageObjectRepository.findStuckCommitting(
@@ -194,8 +192,7 @@ class StoragePersistenceTest {
                 status -> storageCleanupRepository.rescheduleWithBackoff(withUploadId.getId(), 1, nextRun));
         assertThat(rescheduled).isEqualTo(1);
 
-        StorageCleanupEntity reloaded =
-                storageCleanupRepository.findById(withUploadId.getId()).orElseThrow();
+        StorageCleanupEntity reloaded = storageCleanupRepository.findById(withUploadId.getId()).orElseThrow();
         assertThat(reloaded.getAttempts()).isEqualTo(1);
         assertThat(reloaded.getRunAfter()).isAfter(Instant.now().plus(5, ChronoUnit.MINUTES));
     }

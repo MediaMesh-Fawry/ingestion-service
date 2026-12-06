@@ -58,7 +58,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "video.mp4",
+                  "fileName": "video.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": 1024
                 }
@@ -85,7 +85,7 @@ class UploadApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {
-                          "filename": "",
+                          "fileName": "",
                           "contentType": "video/mp4",
                           "fileSizeBytes": -10
                         }
@@ -152,7 +152,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "movie.mp4",
+                  "fileName": "movie.mp4",
                   "title": "Movie",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
@@ -175,7 +175,6 @@ class UploadApiIntegrationTest {
 
         JsonNode initJson = objectMapper.readTree(initResult.getResponse().getContentAsString());
         String uploadId = initJson.get("uploadId").asString();
-        String mediaId = initJson.get("mediaId").asString();
 
         byte[] part1Bytes = mp4Bytes(8 * MIB, (byte) 0x11);
         byte[] part2Bytes = filledBytes(4 * MIB, (byte) 0x22);
@@ -224,7 +223,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "aborted.mp4",
+                  "fileName": "aborted.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
@@ -264,7 +263,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "dedup.mp4",
+                  "fileName": "dedup.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
@@ -296,7 +295,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "other.mp4",
+                  "fileName": "other.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
@@ -329,7 +328,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "filename": "complete-dedup.mp4",
+                  "fileName": "complete-dedup.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
