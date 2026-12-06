@@ -12,15 +12,17 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * Distributed Redis-backed in-flight concurrency limiter for presign requests per upload.
- * Uses atomic Lua scripts to avoid increment/delete races and sets a safety TTL on each acquire.
+ * Distributed Redis-backed in-flight concurrency limiter for presign requests
+ * per upload.
+ * Uses atomic Lua scripts to avoid increment/delete races and sets a safety TTL
+ * on each acquire.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class PresignInflightLimiter {
 
-    static final String KEY_PREFIX = "presign:inflight:";
+    static final String KEY_PREFIX = "ingestion:presign:inflight:";
 
     static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>(
             "local current = tonumber(redis.call('GET', KEYS[1]) or '0') "
@@ -42,10 +44,12 @@ public class PresignInflightLimiter {
     private final S3Properties s3Properties;
 
     /**
-     * Atomically acquires an in-flight presign slot for {@code uploadId} if under {@code maxInflight}.
+     * Atomically acquires an in-flight presign slot for {@code uploadId} if under
+     * {@code maxInflight}.
      * Fails closed with 503 if Redis is unavailable.
      *
-     * @return {@code true} if a slot was acquired, {@code false} if the limit was reached
+     * @return {@code true} if a slot was acquired, {@code false} if the limit was
+     *         reached
      */
     public boolean acquire(UUID uploadId, int maxInflight) {
         String key = KEY_PREFIX + uploadId;
@@ -64,7 +68,8 @@ public class PresignInflightLimiter {
     }
 
     /**
-     * Atomically releases an in-flight presign slot for {@code uploadId}, deleting the key at zero.
+     * Atomically releases an in-flight presign slot for {@code uploadId}, deleting
+     * the key at zero.
      * Suppresses Redis errors since the key TTL guarantees eventual cleanup.
      */
     public void release(UUID uploadId) {

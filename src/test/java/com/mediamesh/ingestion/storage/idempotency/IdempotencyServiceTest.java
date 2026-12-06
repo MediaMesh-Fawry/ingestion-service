@@ -113,7 +113,7 @@ class IdempotencyServiceTest {
     void releasesInFlightLockWhenActionThrows() {
         stubInMemoryRedis();
         UUID userId = UUID.randomUUID();
-        String redisKey = "idempotency:upload-init:" + userId + ":k-fail";
+        String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-fail";
 
         assertThatThrownBy(() -> service.execute("upload-init", userId, "k-fail", "payload", String.class, () -> {
             throw new IllegalStateException("boom");
@@ -127,7 +127,7 @@ class IdempotencyServiceTest {
     void doesNotDeleteOrOverwriteAnotherCallersLockAfterExpiry() {
         stubInMemoryRedis();
         UUID userId = UUID.randomUUID();
-        String redisKey = "idempotency:upload-init:" + userId + ":k-race";
+        String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-race";
 
         // Case 1: Request A's lock expires and Request B acquires the key; Request A then fails.
         assertThatThrownBy(() -> service.execute("upload-init", userId, "k-race", "payload", String.class, () -> {
@@ -155,7 +155,7 @@ class IdempotencyServiceTest {
     @SuppressWarnings("unchecked")
     void returnsResultWithoutDeletingLockWhenPostCommitRedisWriteFails() {
         UUID userId = UUID.randomUUID();
-        String redisKey = "idempotency:upload-init:" + userId + ":k-post-fail";
+        String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-post-fail";
         when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(inv -> {
             store.put(inv.getArgument(0), inv.getArgument(1));
             return true;
@@ -174,7 +174,7 @@ class IdempotencyServiceTest {
     void releasesLockAndSkipsCacheWhenShouldCacheReturnsFalse() {
         stubInMemoryRedis();
         UUID userId = UUID.randomUUID();
-        String redisKey = "idempotency:upload-init:" + userId + ":k-nocache";
+        String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-nocache";
         AtomicInteger calls = new AtomicInteger();
 
         String first = service.execute(

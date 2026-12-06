@@ -37,7 +37,7 @@ import tools.jackson.databind.SerializationFeature;
 @EnableConfigurationProperties(IdempotencyProperties.class)
 public class IdempotencyService {
 
-    private static final String KEY_PREFIX = "idempotency:";
+    private static final String KEY_PREFIX = "ingestion:idempotency:";
     private static final String STATE_IN_PROGRESS = "IN_PROGRESS";
     private static final String STATE_COMPLETED = "COMPLETED";
 
