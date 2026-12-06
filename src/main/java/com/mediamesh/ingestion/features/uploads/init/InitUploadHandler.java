@@ -4,6 +4,8 @@ import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -33,6 +35,8 @@ public class InitUploadHandler {
 
     private final StorageObjectRepository storageObjectRepository;
     private final StorageCleanupRepository storageCleanupRepository;
+    private final DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
+    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final ObjectStorageProvider objectStorageProvider;
     private final S3Properties s3Properties;
     private final TransactionTemplate transactionTemplate;
@@ -41,6 +45,11 @@ public class InitUploadHandler {
     public InitUploadResponse handle(UUID userId, InitUploadRequest request) {
         if (!accessChecker.canUpload(userId, request.groupId(), request.libraryId())) {
             throw ApiException.forbidden("User is not permitted to upload to this group or library");
+        }
+
+        if (deletedLibraryTombstoneRepository.existsById(request.libraryId())
+                || deletedGroupTombstoneRepository.existsById(request.groupId())) {
+            throw ApiException.gone("Library or group has been deleted");
         }
 
         PartGeometry.validateUploadRequest(

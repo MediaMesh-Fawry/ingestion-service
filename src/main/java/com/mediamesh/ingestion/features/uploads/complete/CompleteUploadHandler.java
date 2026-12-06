@@ -9,6 +9,9 @@ import com.mediamesh.ingestion.messaging.EventPublisher;
 import com.mediamesh.ingestion.messaging.EventPublisher.MediaUploadedEvent;
 import com.mediamesh.ingestion.security.CorrelationIdFilter;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -46,6 +49,9 @@ public class CompleteUploadHandler {
 
     private final StorageObjectRepository storageObjectRepository;
     private final StorageCleanupRepository storageCleanupRepository;
+    private final DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
+    private final DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
+    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final ObjectStorageProvider objectStorageProvider;
     private final ObjectIntegrityVerifier objectIntegrityVerifier;
     private final S3Properties s3Properties;
@@ -58,10 +64,34 @@ public class CompleteUploadHandler {
         StorageObjectEntity entity = UploadSupport.requireOwnedUpload(storageObjectRepository, uploadId, userId);
 
         Instant now = Instant.now();
-        boolean claimed = Boolean.TRUE.equals(transactionTemplate
-                .execute(status -> storageObjectRepository.claimForCommit(uploadId, expectedChecksum, now) == 1));
+        ClaimOutcome claimOutcome = transactionTemplate.execute(status -> {
+            if (isTombstoned(entity.getMediaId(), entity.getLibraryId(), entity.getGroupId())) {
+                int aborted = storageObjectRepository.transitionStatus(
+                        uploadId,
+                        List.of(StorageObjectStatus.ALLOCATING, StorageObjectStatus.PENDING),
+                        StorageObjectStatus.ABORTED,
+                        now);
+                if (aborted == 1) {
+                    storageCleanupRepository.save(StorageCleanupEntity.builder()
+                            .kind(CleanupKind.ABORT_MP)
+                            .bucket(entity.getBucket())
+                            .objectKey(entity.getObjectKey())
+                            .providerUploadId(entity.getProviderUploadId())
+                            .attempts(0)
+                            .runAfter(now)
+                            .build());
+                }
+                return ClaimOutcome.TOMBSTONED;
+            }
+            return storageObjectRepository.claimForCommit(uploadId, expectedChecksum, now) == 1
+                    ? ClaimOutcome.CLAIMED
+                    : ClaimOutcome.NOT_CLAIMED;
+        });
 
-        if (!claimed) {
+        if (claimOutcome == ClaimOutcome.TOMBSTONED) {
+            throw ApiException.gone("Media, library, or group has been deleted");
+        }
+        if (claimOutcome != ClaimOutcome.CLAIMED) {
             StorageObjectEntity current = storageObjectRepository.findById(uploadId)
                     .orElseThrow(() -> ApiException.uploadNotFound(uploadId));
             if (current.getStatus() == StorageObjectStatus.PENDING && !current.getExpiresAt().isAfter(now)) {
@@ -116,16 +146,34 @@ public class CompleteUploadHandler {
 
         Instant committedAt = Instant.now();
         String correlationId = CorrelationIdFilter.getCurrentCorrelationId();
-        boolean committed = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+        CommitOutcome commitOutcome = transactionTemplate.execute(status -> {
+            if (isTombstoned(entity.getMediaId(), entity.getLibraryId(), entity.getGroupId())) {
+                int failed = storageObjectRepository.transitionStatus(
+                        uploadId,
+                        List.of(StorageObjectStatus.COMMITTING),
+                        StorageObjectStatus.FAILED,
+                        committedAt);
+                if (failed == 1) {
+                    storageCleanupRepository.save(StorageCleanupEntity.builder()
+                            .kind(CleanupKind.DELETE_OBJECT)
+                            .bucket(entity.getBucket())
+                            .objectKey(entity.getObjectKey())
+                            .attempts(0)
+                            .runAfter(committedAt)
+                            .build());
+                }
+                return CommitOutcome.TOMBSTONED;
+            }
             int updated = storageObjectRepository.markCommittedWithActualSize(
                     uploadId,
                     verified.sizeBytes(),
                     verified.etag(),
                     verified.checksum(),
                     verified.checksumAlgorithm(),
+                    verified.checksumType(),
                     committedAt);
             if (updated != 1) {
-                return false;
+                return CommitOutcome.CONCURRENT_CONFLICT;
             }
             eventPublisher.mediaUploaded(new MediaUploadedEvent(
                     entity.getMediaId(),
@@ -138,11 +186,15 @@ public class CompleteUploadHandler {
                     verified.sizeBytes(),
                     entity.getBucket(),
                     entity.getObjectKey(),
+                    verified.etag(),
                     correlationId));
-            return true;
-        }));
+            return CommitOutcome.COMMITTED;
+        });
 
-        if (!committed) {
+        if (commitOutcome == CommitOutcome.TOMBSTONED) {
+            throw ApiException.gone("Media, library, or group has been deleted");
+        }
+        if (commitOutcome != CommitOutcome.COMMITTED) {
             throw ApiException.conflict("Upload state changed concurrently during commit");
         }
 
@@ -290,5 +342,23 @@ public class CompleteUploadHandler {
                         .build());
             }
         });
+    }
+
+    private boolean isTombstoned(UUID mediaId, UUID libraryId, UUID groupId) {
+        return deletedMediaTombstoneRepository.existsById(mediaId)
+                || deletedLibraryTombstoneRepository.existsById(libraryId)
+                || deletedGroupTombstoneRepository.existsById(groupId);
+    }
+
+    private enum ClaimOutcome {
+        CLAIMED,
+        NOT_CLAIMED,
+        TOMBSTONED
+    }
+
+    private enum CommitOutcome {
+        COMMITTED,
+        CONCURRENT_CONFLICT,
+        TOMBSTONED
     }
 }

@@ -79,7 +79,7 @@ class S3ObjectStorageProviderTest {
                 .build());
 
         Optional<ObjectMetadata> result = provider.headObject("mediamesh-raw", "raw/g/m");
-        assertThat(result).contains(new ObjectMetadata(1024L, "abc123-1", "crc=="));
+        assertThat(result).contains(new ObjectMetadata(1024L, "abc123-1", "crc==", null));
     }
 
     @Test

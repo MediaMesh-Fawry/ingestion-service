@@ -322,7 +322,8 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
             return Optional.of(new ObjectMetadata(
                     response.contentLength(),
                     stripQuotes(response.eTag()),
-                    response.checksumCRC32C()));
+                    response.checksumCRC32C(),
+                    response.checksumTypeAsString()));
         } catch (NoSuchKeyException ex) {
             return Optional.empty();
         } catch (S3Exception ex) {

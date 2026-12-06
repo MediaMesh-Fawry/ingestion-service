@@ -139,6 +139,7 @@ class OutboxRelayIntegrationTest {
         assertThat(firstJson.get("producer").asString()).isEqualTo("ingestion-service");
         assertThat(firstJson.get("payload").get("mediaId").asString()).isEqualTo(firstMediaId.toString());
         assertThat(firstJson.get("payload").get("fileName").asString()).isEqualTo("first.mp4");
+        assertThat(firstJson.get("payload").get("etag").asString()).isEqualTo("etag-first.mp4");
         assertThat(firstJson.get("payload").has("visibility")).isFalse();
 
         assertThat(secondJson.get("payload").get("mediaId").asString()).isEqualTo(secondMediaId.toString());
@@ -255,6 +256,7 @@ class OutboxRelayIntegrationTest {
                 1024L,
                 "mediamesh-raw",
                 "raw/" + groupId + "/" + mediaId,
+                "etag-" + fileName,
                 UUID.randomUUID().toString());
     }
 }

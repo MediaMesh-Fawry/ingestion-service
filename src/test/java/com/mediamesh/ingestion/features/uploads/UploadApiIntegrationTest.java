@@ -1,7 +1,6 @@
 package com.mediamesh.ingestion.features.uploads;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -214,9 +213,6 @@ class UploadApiIntegrationTest {
                 .andExpect(jsonPath("$.verifiedSizeBytes").value(12L * MIB))
                 .andExpect(jsonPath("$.checksum").doesNotExist())
                 .andExpect(jsonPath("$.etag").isNotEmpty());
-
-        mockMvc.perform(delete("/api/v1/internal/media/{mediaId}", mediaId))
-                .andExpect(status().isNoContent());
     }
 
     @Test
@@ -376,14 +372,14 @@ class UploadApiIntegrationTest {
         assertThat(replayComplete.getResponse().getContentAsString())
                 .isEqualTo(firstComplete.getResponse().getContentAsString());
 
-        UUID mediaId = UUID.fromString(objectMapper
-                .readTree(firstComplete.getResponse().getContentAsString())
-                .get("mediaId")
-                .asString());
-        assertThat(outboxEventRepository.findAll().stream()
-                        .filter(e -> mediaId.equals(e.getAggregateId()) && "MEDIA_UPLOADED".equals(e.getEventType()))
-                        .count())
-                .isEqualTo(1);
+        JsonNode completeJson = objectMapper.readTree(firstComplete.getResponse().getContentAsString());
+        UUID mediaId = UUID.fromString(completeJson.get("mediaId").asString());
+        String expectedEtag = completeJson.get("etag").asString();
+        var matchingEvents = outboxEventRepository.findAll().stream()
+                .filter(e -> mediaId.equals(e.getAggregateId()) && "MEDIA_UPLOADED".equals(e.getEventType()))
+                .toList();
+        assertThat(matchingEvents).hasSize(1);
+        assertThat(matchingEvents.getFirst().getPayload().get("etag").asString()).isEqualTo(expectedEtag);
     }
 
     private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {

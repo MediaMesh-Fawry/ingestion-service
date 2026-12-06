@@ -40,6 +40,7 @@ public class OutboxEventPublisher implements EventPublisher {
         payload.put("fileSizeBytes", event.fileSizeBytes());
         payload.put("rawBucket", event.rawBucket());
         payload.put("rawObjectKey", event.rawObjectKey());
+        payload.put("etag", event.etag());
 
         String correlationId = (event.correlationId() != null && !event.correlationId().isBlank())
                 ? event.correlationId()
@@ -57,14 +58,6 @@ public class OutboxEventPublisher implements EventPublisher {
                 .build();
 
         outboxEventRepository.save(outboxEvent);
-    }
-
-    @Override
-    public void mediaDeleted(MediaDeletedEvent event) {
-        log.info(
-                "Media deleted locally; no outbox event published because Library owns MEDIA_DELETED mediaId={} groupId={}",
-                event.mediaId(),
-                event.groupId());
     }
 
     private static String uuidToString(UUID value) {

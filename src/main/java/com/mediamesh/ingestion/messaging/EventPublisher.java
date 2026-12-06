@@ -1,6 +1,5 @@
 package com.mediamesh.ingestion.messaging;
 
-import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -9,8 +8,6 @@ import java.util.UUID;
 public interface EventPublisher {
 
     void mediaUploaded(MediaUploadedEvent event);
-
-    void mediaDeleted(MediaDeletedEvent event);
 
     record MediaUploadedEvent(
             UUID mediaId,
@@ -23,7 +20,6 @@ public interface EventPublisher {
             long fileSizeBytes,
             String rawBucket,
             String rawObjectKey,
+            String etag,
             String correlationId) {}
-
-    record MediaDeletedEvent(UUID mediaId, UUID groupId, Instant deletedAt) {}
 }

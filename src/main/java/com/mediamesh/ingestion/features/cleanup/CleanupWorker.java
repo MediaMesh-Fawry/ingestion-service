@@ -6,6 +6,9 @@ import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.messaging.EventPublisher;
 import com.mediamesh.ingestion.messaging.EventPublisher.MediaUploadedEvent;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -19,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -41,6 +45,9 @@ public class CleanupWorker {
 
     private final StorageCleanupRepository storageCleanupRepository;
     private final StorageObjectRepository storageObjectRepository;
+    private final DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
+    private final DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
+    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final ObjectStorageProvider objectStorageProvider;
     private final ObjectIntegrityVerifier objectIntegrityVerifier;
     private final EventPublisher eventPublisher;
@@ -174,27 +181,63 @@ public class CleanupWorker {
 
             if (verified != null) {
                 VerifiedObject finalVerified = verified;
-                boolean committed = Boolean.TRUE.equals(
-                        transactionTemplate.execute(status -> storageObjectRepository.markCommittedWithActualSize(
+                Instant actionAt = Instant.now();
+                String correlationId = UUID.randomUUID().toString();
+                RecoveryOutcome outcome = transactionTemplate.execute(status -> {
+                    if (deletedMediaTombstoneRepository.existsById(entity.getMediaId())
+                            || deletedLibraryTombstoneRepository.existsById(entity.getLibraryId())
+                            || deletedGroupTombstoneRepository.existsById(entity.getGroupId())) {
+                        int failed = storageObjectRepository.transitionStatus(
                                 entity.getUploadId(),
+                                List.of(StorageObjectStatus.COMMITTING),
+                                StorageObjectStatus.FAILED,
+                                actionAt);
+                        if (failed == 1) {
+                            storageCleanupRepository.save(StorageCleanupEntity.builder()
+                                    .kind(CleanupKind.DELETE_OBJECT)
+                                    .bucket(entity.getBucket())
+                                    .objectKey(entity.getObjectKey())
+                                    .attempts(0)
+                                    .runAfter(actionAt)
+                                    .build());
+                            return RecoveryOutcome.TOMBSTONED;
+                        }
+                        return RecoveryOutcome.NOOP;
+                    }
+                    int updated = storageObjectRepository.markCommittedWithActualSize(
+                            entity.getUploadId(),
+                            finalVerified.sizeBytes(),
+                            finalVerified.etag(),
+                            finalVerified.checksum(),
+                            finalVerified.checksumAlgorithm(),
+                            finalVerified.checksumType(),
+                            actionAt);
+                    if (updated == 1) {
+                        eventPublisher.mediaUploaded(new MediaUploadedEvent(
+                                entity.getMediaId(),
+                                entity.getGroupId(),
+                                entity.getLibraryId(),
+                                entity.getUserId(),
+                                entity.getTitle(),
+                                entity.getFileName(),
+                                entity.getContentType(),
                                 finalVerified.sizeBytes(),
+                                entity.getBucket(),
+                                entity.getObjectKey(),
                                 finalVerified.etag(),
-                                finalVerified.checksum(),
-                                finalVerified.checksumAlgorithm(),
-                                Instant.now()) == 1));
-                if (committed) {
-//                    eventPublisher.mediaUploaded(new MediaUploadedEvent(
-//                            entity.getMediaId(),
-//                            entity.getGroupId(),
-//                            entity.getLibraryId(),
-//                            entity.getUserId(),
-//                            entity.getBucket(),
-//                            entity.getObjectKey(),
-//                            entity.getContentType(),
-//                            finalVerified.sizeBytes(),
-//                            finalVerified.checksum()));
+                                correlationId));
+                        return RecoveryOutcome.COMMITTED;
+                    }
+                    return RecoveryOutcome.NOOP;
+                });
+                if (outcome == RecoveryOutcome.COMMITTED) {
                     recovered++;
                     log.info("Recovered stuck commit uploadId={} -> COMMITTED", entity.getUploadId());
+                } else if (outcome == RecoveryOutcome.TOMBSTONED) {
+                    recovered++;
+                    log.info(
+                            "Recovered tombstoned stuck commit uploadId={} -> FAILED (cleanup=DELETE_OBJECT)",
+                            entity.getUploadId());
                 }
             } else {
                 CleanupKind kind = metadata.isPresent() ? CleanupKind.DELETE_OBJECT : CleanupKind.ABORT_MP;
@@ -253,5 +296,11 @@ public class CleanupWorker {
         long multiplier = 1L << Math.min(attempts - 1, 10);
         Duration candidate = BASE_BACKOFF.multipliedBy(multiplier);
         return candidate.compareTo(properties.maxBackoff()) > 0 ? properties.maxBackoff() : candidate;
+    }
+
+    private enum RecoveryOutcome {
+        COMMITTED,
+        TOMBSTONED,
+        NOOP
     }
 }

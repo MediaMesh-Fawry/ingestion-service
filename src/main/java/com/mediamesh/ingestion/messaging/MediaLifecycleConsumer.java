@@ -1,10 +1,14 @@
 package com.mediamesh.ingestion.messaging;
 
 import com.mediamesh.ingestion.common.config.RabbitTopologyConfig;
+import com.mediamesh.ingestion.messaging.handlers.MediaLifecycleEventHandler;
 import com.mediamesh.ingestion.messaging.persistence.ProcessedEventRepository;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
@@ -16,28 +20,42 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Idempotent RabbitMQ consumer for {@code media.lifecycle} events with strict
- * envelope
- * validation and {@code processed_events} deduplication.
+ * Idempotent RabbitMQ consumer for {@code media.lifecycle} events, dispatching
+ * each event type to its {@link MediaLifecycleEventHandler} inside a single DB
+ * 
+ *
+ *
+ * transaction.
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class MediaLifecycleConsumer {
 
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final ProcessedEventRepository processedEventRepository;
+    private final Map<String, MediaLifecycleEventHandler> handlers;
+
+    public MediaLifecycleConsumer(
+            ObjectMapper objectMapper,
+            TransactionTemplate transactionTemplate,
+            ProcessedEventRepository processedEventRepository,
+            List<MediaLifecycleEventHandler> handlerList) {
+        this.objectMapper = objectMapper;
+        this.transactionTemplate = transactionTemplate;
+        this.processedEventRepository = processedEventRepository;
+        this.handlers = handlerList.stream()
+                .collect(Collectors.toUnmodifiableMap(
+                        MediaLifecycleEventHandler::eventType,
+                        Function.identity()));
+    }
 
     @RabbitListener(queues = RabbitTopologyConfig.MEDIA_LIFECYCLE_QUEUE)
     public void onMessage(Message message) {
         ParsedEnvelope envelope = parseEnvelope(message);
 
         transactionTemplate.executeWithoutResult(status -> {
-            if (processedEventRepository.insertIgnore(envelope.eventId(), envelope.eventType()) == 0) { // insert
-                                                                                                        // failed,
-                                                                                                        // already
-                                                                                                        // processed
+            if (processedEventRepository.insertIgnore(envelope.eventId(), envelope.eventType()) == 0) {
                 log.debug(
                         "Ignoring duplicate media lifecycle eventId={} eventType={}",
                         envelope.eventId(),
@@ -45,36 +63,17 @@ public class MediaLifecycleConsumer {
                 return;
             }
 
-            switch (envelope.eventType()) {
-                case "MEDIA_DELETED" -> handleMediaDeleted(envelope.eventId(), envelope.payload());
-                case "TRANSCODING_COMPLETED" -> handleTranscodingCompleted(envelope.eventId(), envelope.payload());
-                default -> log.warn(
+            MediaLifecycleEventHandler handler = handlers.get(envelope.eventType());
+            if (handler == null) {
+                log.warn(
                         "Ignoring unknown media lifecycle eventType={} eventId={}",
                         envelope.eventType(),
                         envelope.eventId());
+                return;
             }
+
+            handler.handle(envelope.payload());
         });
-    }
-
-    private void handleMediaDeleted(UUID eventId, JsonNode payload) {
-        UUID mediaId = requireUuid(payload, "mediaId");
-        UUID groupId = requireUuid(payload, "groupId");
-        // TODO: Implement media deletion tombstone + S3 cleanup cascade.
-        log.info("Recorded MEDIA_DELETED eventId={} mediaId={} groupId={}", eventId, mediaId, groupId);
-    }
-
-    private void handleTranscodingCompleted(UUID eventId, JsonNode payload) {
-        UUID mediaId = requireUuid(payload, "mediaId");
-        UUID groupId = requireUuid(payload, "groupId");
-        int attempt = requirePositiveInt(payload, "attempt");
-        // TODO: Implement transcoding output accounting and superseded-attempt
-        // cleanup.
-        log.info(
-                "Recorded TRANSCODING_COMPLETED eventId={} mediaId={} groupId={} attempt={}",
-                eventId,
-                mediaId,
-                groupId,
-                attempt);
     }
 
     private ParsedEnvelope parseEnvelope(Message message) {
@@ -91,48 +90,14 @@ public class MediaLifecycleConsumer {
             throw new AmqpRejectAndDontRequeueException("Event envelope must be a JSON object");
         }
 
-        UUID eventId = requireUuid(root, "eventId");
-        String eventType = requireText(root, "eventType");
-        JsonNode payload = requireObject(root, "payload");
+        UUID eventId = EventPayloadReader.requireUuid(root, "eventId");
+        String eventType = EventPayloadReader.requireText(root, "eventType");
+        JsonNode payload = EventPayloadReader.requireObject(root, "payload");
         return new ParsedEnvelope(eventId, eventType, payload);
+    
     }
 
-    private static UUID requireUuid(JsonNode node, String field) {
-        String text = requireText(node, field);
-        try {
-            return UUID.fromString(text);
-        } catch (IllegalArgumentException ex) {
-            throw new AmqpRejectAndDontRequeueException("Invalid UUID for field '" + field + "': " + text, ex);
-        }
-    }
 
-    private static String requireText(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child == null || !child.isString() || child.asString().isBlank()) {
-            throw new AmqpRejectAndDontRequeueException("Missing or blank string field '" + field + "'");
-        }
-        return child.asString().trim();
-    }
-
-    private static JsonNode requireObject(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child == null || !child.isObject()) {
-            throw new AmqpRejectAndDontRequeueException("Missing or non-object field '" + field + "'");
-        }
-        return child;
-    }
-
-    private static int requirePositiveInt(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child == null || !child.isIntegralNumber() || !child.canConvertToInt()) {
-            throw new AmqpRejectAndDontRequeueException("Missing or invalid integer field '" + field + "'");
-        }
-        int value = child.asInt();
-        if (value < 1) {
-            throw new AmqpRejectAndDontRequeueException("Field '" + field + "' must be >= 1, got " + value);
-        }
-        return value;
-    }
 
     private record ParsedEnvelope(UUID eventId, String eventType, JsonNode payload) {
     }

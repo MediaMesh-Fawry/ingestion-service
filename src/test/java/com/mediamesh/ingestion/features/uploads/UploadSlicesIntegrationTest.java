@@ -4,9 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.mediamesh.ingestion.TestcontainersConfiguration;
+import com.mediamesh.ingestion.common.config.RabbitTopologyConfig;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.features.media.delete.DeleteMediaHandler;
 import com.mediamesh.ingestion.features.uploads.abort.AbortUploadHandler;
 import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadHandler;
 import com.mediamesh.ingestion.features.uploads.complete.CompleteUploadRequest;
@@ -22,6 +22,8 @@ import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.Part
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsResponse;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -46,7 +48,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -76,13 +83,19 @@ class UploadSlicesIntegrationTest {
     private AbortUploadHandler abortHandler;
 
     @Autowired
-    private DeleteMediaHandler deleteMediaHandler;
+    private RabbitTemplate rabbitTemplate;
 
     @Autowired
     private StorageObjectRepository storageObjectRepository;
 
     @Autowired
     private StorageCleanupRepository storageCleanupRepository;
+
+    @Autowired
+    private DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
+
+    @Autowired
+    private DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
 
     @Autowired
     private ObjectStorageProvider objectStorageProvider;
@@ -139,17 +152,37 @@ class UploadSlicesIntegrationTest {
         assertThat(persisted.getActualSize()).isEqualTo(12L * MIB);
         assertThat(objectStorageProvider.headObject(persisted.getBucket(), persisted.getObjectKey())).isPresent();
 
-        deleteMediaHandler.handle(allocated.mediaId());
-        StorageObjectEntity deleted = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
-        assertThat(deleted.getStatus()).isEqualTo(StorageObjectStatus.DELETED);
-        assertThat(deleted.getDeletedAt()).isNotNull();
+        MessageProperties props = new MessageProperties();
+        props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+        props.setContentEncoding(StandardCharsets.UTF_8.name());
+        String deleteEventJson = """
+                {
+                  "eventId": "%s",
+                  "eventType": "MEDIA_DELETED",
+                  "schemaVersion": 1,
+                  "occurredAt": "2026-12-04T12:00:00Z",
+                  "correlationId": "%s",
+                  "producer": "library-service",
+                  "payload": { "mediaId": "%s", "groupId": "%s" }
+                }
+                """.formatted(UUID.randomUUID(), UUID.randomUUID(), allocated.mediaId(), groupId);
+        rabbitTemplate.send(
+                RabbitTopologyConfig.MEDIA_LIFECYCLE_EXCHANGE,
+                RabbitTopologyConfig.MEDIA_DELETED_ROUTING_KEY,
+                new Message(deleteEventJson.getBytes(StandardCharsets.UTF_8), props));
 
-        List<StorageCleanupEntity> cleanups = storageCleanupRepository.findAll().stream()
-                .filter(c -> c.getObjectKey().equals(persisted.getObjectKey())
-                        || c.getObjectKey().equals(PartGeometry.processedPrefix(groupId, allocated.mediaId())))
-                .toList();
-        assertThat(cleanups).extracting(StorageCleanupEntity::getKind)
-                .containsExactlyInAnyOrder(CleanupKind.DELETE_OBJECT, CleanupKind.DELETE_PREFIX);
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
+            StorageObjectEntity deleted = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
+            assertThat(deleted.getStatus()).isEqualTo(StorageObjectStatus.DELETED);
+            assertThat(deleted.getDeletedAt()).isNotNull();
+
+            List<StorageCleanupEntity> cleanups = storageCleanupRepository.findAll().stream()
+                    .filter(c -> c.getObjectKey().equals(persisted.getObjectKey())
+                            || c.getObjectKey().equals(PartGeometry.processedPrefix(groupId, allocated.mediaId())))
+                    .toList();
+            assertThat(cleanups).extracting(StorageCleanupEntity::getKind)
+                    .containsExactlyInAnyOrder(CleanupKind.DELETE_OBJECT, CleanupKind.DELETE_PREFIX);
+        });
     }
 
     @Test
@@ -304,6 +337,45 @@ class UploadSlicesIntegrationTest {
         assertThat(results.stream().filter(ErrorCode.class::isInstance).findFirst())
                 .hasValueSatisfying(code -> assertThat(code)
                         .isIn(ErrorCode.COMMIT_IN_PROGRESS, ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void initRejectsTombstonedLibraryAndGroupAndCompleteRejectsTombstonedLibrary() {
+        UUID userId = UUID.randomUUID();
+        UUID deletedGroupId = UUID.randomUUID();
+        UUID deletedLibraryId = UUID.randomUUID();
+        UUID activeGroupId = UUID.randomUUID();
+
+        deletedGroupTombstoneRepository.insertIgnore(deletedGroupId);
+        deletedLibraryTombstoneRepository.insertIgnore(deletedLibraryId, activeGroupId);
+
+        assertThatThrownBy(() -> initHandler.handle(userId, new InitUploadRequest(
+                deletedGroupId, UUID.randomUUID(), "a.mp4", null, "video/mp4", 8L * MIB)))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getErrorCode())
+                .isEqualTo(ErrorCode.GONE);
+
+        assertThatThrownBy(() -> initHandler.handle(userId, new InitUploadRequest(
+                activeGroupId, deletedLibraryId, "b.mp4", null, "video/mp4", 8L * MIB)))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getErrorCode())
+                .isEqualTo(ErrorCode.GONE);
+
+        // Start upload in an active library, then tombstone the library before complete
+        UUID doomedLibraryId = UUID.randomUUID();
+        InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
+                activeGroupId, doomedLibraryId, "c.mp4", null, "video/mp4", 8L * MIB));
+        deletedLibraryTombstoneRepository.insertIgnore(doomedLibraryId, activeGroupId);
+
+        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        assertThatThrownBy(() -> completeHandler.handle(
+                allocated.uploadId(), userId, new CompleteUploadRequest(crc)))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getErrorCode())
+                .isEqualTo(ErrorCode.GONE);
+
+        assertThat(storageObjectRepository.findById(allocated.uploadId()).orElseThrow().getStatus())
+                .isEqualTo(StorageObjectStatus.ABORTED);
     }
 
     private void putPresigned(PresignedPartDto part, byte[] bytes) throws Exception {

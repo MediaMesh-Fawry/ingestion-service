@@ -115,7 +115,7 @@ class FullObjectChecksumIntegrationTest {
                 eq(entity.getBucket()), eq(entity.getObjectKey()), eq("mp-full-1"), any(), eq(fullCrc)))
                 .thenReturn(new CompleteMultipartResult("etag-full-2", fullCrc));
         when(objectStorageProvider.headObject(entity.getBucket(), entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(12L * MIB, "etag-full-2", fullCrc)));
+                .thenReturn(Optional.of(new ObjectMetadata(12L * MIB, "etag-full-2", fullCrc, "FULL_OBJECT")));
         when(objectStorageProvider.readByteRange(eq(entity.getBucket()), eq(entity.getObjectKey()), eq(0L), anyLong()))
                 .thenReturn(MP4_HEADER);
 
@@ -162,7 +162,7 @@ class FullObjectChecksumIntegrationTest {
     @Test
     void redisPresignInflightLimiterEnforcesLimitAndCleansUpKey() {
         UUID uploadId = UUID.randomUUID();
-        String key = "presign:inflight:" + uploadId;
+        String key = "ingestion:presign:inflight:" + uploadId;
 
         assertThat(presignInflightLimiter.acquire(uploadId, 2)).isTrue();
         assertThat(presignInflightLimiter.acquire(uploadId, 2)).isTrue();

@@ -76,10 +76,38 @@ public final class PartGeometry {
     }
 
     /**
+     * Generates the raw-objects prefix for an entire group (used by {@code GROUP_DELETED}).
+     */
+    public static String rawGroupPrefix(UUID groupId) {
+        return "raw/" + groupId + "/";
+    }
+
+    /**
+     * Generates the processed-outputs prefix for an entire group (used by {@code GROUP_DELETED}).
+     */
+    public static String processedGroupPrefix(UUID groupId) {
+        return "processed/" + groupId + "/";
+    }
+
+    /**
      * Generates the processed-outputs prefix for a media item.
      */
     public static String processedPrefix(UUID groupId, UUID mediaId) {
         return "processed/" + groupId + "/" + mediaId + "/";
+    }
+
+    /**
+     * Generates the attempt-scoped HLS prefix for a media item.
+     */
+    public static String processedHlsAttemptPrefix(UUID groupId, UUID mediaId, int attempt) {
+        return "processed/" + groupId + "/" + mediaId + "/hls/a" + attempt + "/";
+    }
+
+    /**
+     * Generates the attempt-scoped thumbnails prefix for a media item.
+     */
+    public static String processedThumbnailsAttemptPrefix(UUID groupId, UUID mediaId, int attempt) {
+        return "processed/" + groupId + "/" + mediaId + "/thumbnails/a" + attempt + "/";
     }
 
     private static String normalizeMimeType(String contentType) {

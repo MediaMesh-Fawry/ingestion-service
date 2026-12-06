@@ -103,5 +103,5 @@ public interface ObjectStorageProvider {
     record CompleteMultipartResult(String etag, String checksumCrc32c) {}
 
     /** Verified metadata of a committed object. */
-    record ObjectMetadata(long sizeBytes, String etag, String checksumCrc32c) {}
+    record ObjectMetadata(long sizeBytes, String etag, String checksumCrc32c, String checksumType) {}
 }

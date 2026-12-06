@@ -11,7 +11,10 @@ import com.mediamesh.ingestion.features.uploads.presign.PresignPartsHandler;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.PartPresignSpec;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsResponse;
+import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
+import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -62,6 +65,15 @@ class CleanupWorkerIntegrationTest {
 
     @Autowired
     private StorageCleanupRepository storageCleanupRepository;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
+    private DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
+
+    @Autowired
+    private DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
 
     @Autowired
     private S3Properties s3Properties;
@@ -120,7 +132,8 @@ class CleanupWorkerIntegrationTest {
 
     @Test
     void recoverStuckCommitsReconcilesValidInvalidAndMissingObjects() throws Exception {
-        // Case A: valid MP4 completed in S3, stuck in COMMITTING -> should recover to COMMITTED
+        // Case A: valid MP4 completed in S3, stuck in COMMITTING -> should recover to
+        // COMMITTED
         UUID okUserId = UUID.randomUUID();
         InitUploadResponse completedInS3 = initHandler.handle(okUserId, new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-ok.mp4", null, "video/mp4", 8L * MIB));
@@ -148,7 +161,8 @@ class CleanupWorkerIntegrationTest {
                 Timestamp.from(Instant.now().minus(10, ChronoUnit.MINUTES)),
                 completedInS3.uploadId());
 
-        // Case B: spoofed non-MP4 bytes completed in S3, stuck in COMMITTING -> FAILED + DELETE_OBJECT
+        // Case B: spoofed non-MP4 bytes completed in S3, stuck in COMMITTING -> FAILED
+        // + DELETE_OBJECT
         UUID spoofedUserId = UUID.randomUUID();
         InitUploadResponse spoofedInS3 = initHandler.handle(spoofedUserId, new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-spoofed.mp4", null, "video/mp4", 8L * MIB));
@@ -176,7 +190,8 @@ class CleanupWorkerIntegrationTest {
                 Timestamp.from(Instant.now().minus(10, ChronoUnit.MINUTES)),
                 spoofedInS3.uploadId());
 
-        // Case C: missing in S3, stuck in COMMITTING -> should transition to FAILED + enqueue ABORT_MP
+        // Case C: missing in S3, stuck in COMMITTING -> should transition to FAILED +
+        // enqueue ABORT_MP
         InitUploadResponse missingInS3 = initHandler.handle(UUID.randomUUID(), new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-missing.mp4", null, "video/mp4", 8L * MIB));
         StorageObjectEntity missingEntity = storageObjectRepository.findById(missingInS3.uploadId()).orElseThrow();
@@ -192,18 +207,111 @@ class CleanupWorkerIntegrationTest {
         StorageObjectEntity okAfter = storageObjectRepository.findById(completedInS3.uploadId()).orElseThrow();
         assertThat(okAfter.getStatus()).isEqualTo(StorageObjectStatus.COMMITTED);
         assertThat(okAfter.getActualSize()).isEqualTo(8L * MIB);
+        assertThat(outboxEventRepository.findAll().stream()
+                .filter(e -> completedInS3.mediaId().equals(e.getAggregateId())
+                        && "MEDIA_UPLOADED".equals(e.getEventType()))
+                .count())
+                .isEqualTo(1);
 
         StorageObjectEntity spoofedAfter = storageObjectRepository.findById(spoofedInS3.uploadId()).orElseThrow();
         assertThat(spoofedAfter.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
         assertThat(storageCleanupRepository.findAll().stream()
                 .anyMatch(c -> c.getObjectKey().equals(spoofedEntity.getObjectKey())
-                        && c.getKind() == CleanupKind.DELETE_OBJECT)).isTrue();
+                        && c.getKind() == CleanupKind.DELETE_OBJECT))
+                .isTrue();
 
         StorageObjectEntity missingAfter = storageObjectRepository.findById(missingInS3.uploadId()).orElseThrow();
         assertThat(missingAfter.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
         assertThat(storageCleanupRepository.findAll().stream()
                 .anyMatch(c -> c.getObjectKey().equals(missingEntity.getObjectKey())
-                        && c.getKind() == CleanupKind.ABORT_MP)).isTrue();
+                        && c.getKind() == CleanupKind.ABORT_MP))
+                .isTrue();
+    }
+
+    @Test
+    void recoverStuckCommitsMarksTombstonedUploadFailedWithoutEmittingEvent() throws Exception {
+        UUID userId = UUID.randomUUID();
+        InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
+                UUID.randomUUID(), UUID.randomUUID(), "stuck-tombstoned.mp4", null, "video/mp4", 8L * MIB));
+        byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x45);
+        String crc = Crc32cCombiner.computeBase64(validMp4);
+        PresignPartsResponse signed = presignPartsHandler.handle(
+                stuck.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
+        putPresigned(signed.parts().getFirst().url(), validMp4, crc);
+
+        StorageObjectEntity entity = storageObjectRepository.findById(stuck.uploadId()).orElseThrow();
+        List<UploadedPart> parts = objectStorageProvider.listParts(
+                entity.getBucket(), entity.getObjectKey(), entity.getProviderUploadId());
+        objectStorageProvider.completeMultipart(
+                entity.getBucket(),
+                entity.getObjectKey(),
+                entity.getProviderUploadId(),
+                List.of(new CompletedPartSpec(1, parts.getFirst().etag(), parts.getFirst().checksumCrc32c())),
+                crc);
+
+        deletedMediaTombstoneRepository.insertIgnore(stuck.mediaId(), entity.getGroupId());
+
+        jdbcTemplate.update(
+                "UPDATE storage_objects SET status = 'COMMITTING', expected_checksum = ?, updated_at = ? WHERE upload_id = ?",
+                crc,
+                Timestamp.from(Instant.now().minus(10, ChronoUnit.MINUTES)),
+                stuck.uploadId());
+
+        cleanupWorker.recoverStuckCommits();
+
+        StorageObjectEntity after = storageObjectRepository.findById(stuck.uploadId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
+        assertThat(storageCleanupRepository.findAll().stream()
+                .anyMatch(c -> c.getObjectKey().equals(entity.getObjectKey())
+                        && c.getKind() == CleanupKind.DELETE_OBJECT))
+                .isTrue();
+        assertThat(outboxEventRepository.findAll().stream()
+                .noneMatch(e -> stuck.mediaId().equals(e.getAggregateId())))
+                .isTrue();
+    }
+
+    @Test
+    void recoverStuckCommitsMarksLibraryTombstonedUploadFailedWithoutEmittingEvent() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
+                groupId, libraryId, "stuck-lib-tombstoned.mp4", null, "video/mp4", 8L * MIB));
+        byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x46);
+        String crc = Crc32cCombiner.computeBase64(validMp4);
+        PresignPartsResponse signed = presignPartsHandler.handle(
+                stuck.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
+        putPresigned(signed.parts().getFirst().url(), validMp4, crc);
+
+        StorageObjectEntity entity = storageObjectRepository.findById(stuck.uploadId()).orElseThrow();
+        List<UploadedPart> parts = objectStorageProvider.listParts(
+                entity.getBucket(), entity.getObjectKey(), entity.getProviderUploadId());
+        objectStorageProvider.completeMultipart(
+                entity.getBucket(),
+                entity.getObjectKey(),
+                entity.getProviderUploadId(),
+                List.of(new CompletedPartSpec(1, parts.getFirst().etag(), parts.getFirst().checksumCrc32c())),
+                crc);
+
+        deletedLibraryTombstoneRepository.insertIgnore(libraryId, groupId);
+
+        jdbcTemplate.update(
+                "UPDATE storage_objects SET status = 'COMMITTING', expected_checksum = ?, updated_at = ? WHERE upload_id = ?",
+                crc,
+                Timestamp.from(Instant.now().minus(10, ChronoUnit.MINUTES)),
+                stuck.uploadId());
+
+        cleanupWorker.recoverStuckCommits();
+
+        StorageObjectEntity after = storageObjectRepository.findById(stuck.uploadId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
+        assertThat(storageCleanupRepository.findAll().stream()
+                .anyMatch(c -> c.getObjectKey().equals(entity.getObjectKey())
+                        && c.getKind() == CleanupKind.DELETE_OBJECT))
+                .isTrue();
+        assertThat(outboxEventRepository.findAll().stream()
+                .noneMatch(e -> stuck.mediaId().equals(e.getAggregateId())))
+                .isTrue();
     }
 
     @Test
@@ -235,7 +343,7 @@ class CleanupWorkerIntegrationTest {
 
     private static byte[] mp4Bytes(int length, byte fill) {
         byte[] data = filledBytes(length, fill);
-        byte[] header = new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+        byte[] header = new byte[] { 0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm' };
         System.arraycopy(header, 0, data, 0, header.length);
         return data;
     }

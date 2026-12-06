@@ -83,7 +83,7 @@ class StoragePersistenceTest {
         assertThat(concurrentCommitting).isZero();
 
         int committedRows = transactionTemplate.execute(status -> storageObjectRepository.markCommittedWithActualSize(
-                uploadId, 12_582_912L, "etag-abc-2", "crc32c-val", "CRC32C", now));
+                uploadId, 12_582_912L, "etag-abc-2", "crc32c-val", "CRC32C", "FULL_OBJECT", now));
         assertThat(committedRows).isEqualTo(1);
 
         Instant deletedAt = Instant.now();

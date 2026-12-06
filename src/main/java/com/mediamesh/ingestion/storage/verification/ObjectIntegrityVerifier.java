@@ -59,10 +59,11 @@ public class ObjectIntegrityVerifier {
 
         String verifiedChecksum = metadata.checksumCrc32c();
         String algorithm = verifiedChecksum != null ? "CRC32C" : null;
-        return new VerifiedObject(metadata.sizeBytes(), metadata.etag(), verifiedChecksum, algorithm);
+        return new VerifiedObject(
+                metadata.sizeBytes(), metadata.etag(), verifiedChecksum, algorithm, metadata.checksumType());
     }
 
     /** Verified metadata of a committed object. */
     public record VerifiedObject(
-            long sizeBytes, String etag, String checksum, String checksumAlgorithm) {}
+            long sizeBytes, String etag, String checksum, String checksumAlgorithm, String checksumType) {}
 }

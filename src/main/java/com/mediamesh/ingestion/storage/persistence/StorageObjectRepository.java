@@ -19,6 +19,10 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
 
     Optional<StorageObjectEntity> findByMediaId(UUID mediaId);
 
+    List<StorageObjectEntity> findByLibraryId(UUID libraryId);
+
+    List<StorageObjectEntity> findByGroupId(UUID groupId);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -104,6 +108,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
                 s.etag = :etag,
                 s.checksum = :checksum,
                 s.checksumAlgorithm = :checksumAlgorithm,
+                s.checksumType = :checksumType,
                 s.updatedAt = :now
             WHERE s.uploadId = :uploadId
               AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
@@ -114,6 +119,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("etag") String etag,
             @Param("checksum") String checksum,
             @Param("checksumAlgorithm") String checksumAlgorithm,
+            @Param("checksumType") String checksumType,
             @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -129,6 +135,22 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
     int markDeletedByMediaId(
             @Param("mediaId") UUID mediaId,
             @Param("deletedAt") Instant deletedAt,
+            @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE StorageObjectEntity s
+            SET s.lastTranscodeAttempt = :attempt,
+                s.processedSizeBytes = :processedSizeBytes,
+                s.updatedAt = :now
+            WHERE s.mediaId = :mediaId
+              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTED
+              AND s.lastTranscodeAttempt < :attempt
+            """)
+    int updateTranscodeAttemptIfNewer(
+            @Param("mediaId") UUID mediaId,
+            @Param("attempt") int attempt,
+            @Param("processedSizeBytes") long processedSizeBytes,
             @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)

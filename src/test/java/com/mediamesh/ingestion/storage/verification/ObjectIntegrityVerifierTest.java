@@ -47,13 +47,14 @@ class ObjectIntegrityVerifierTest {
     void verifyCommittedObject_validMp4_returnsVerifiedObject() {
         StorageObjectEntity entity = sampleEntity();
         when(storageProvider.headObject("mediamesh-raw", entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "crc-expected")));
+                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "crc-expected", "FULL_OBJECT")));
         when(storageProvider.readByteRange(eq("mediamesh-raw"), eq(entity.getObjectKey()), eq(0L), anyLong()))
                 .thenReturn(new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
 
         VerifiedObject verified = verifier.verifyCommittedObject(entity, "crc-expected");
         assertThat(verified.sizeBytes()).isEqualTo(1024L);
         assertThat(verified.etag()).isEqualTo("etag-1");
+        assertThat(verified.checksumType()).isEqualTo("FULL_OBJECT");
         assertThat(verified.checksum()).isEqualTo("crc-expected");
         assertThat(verified.checksumAlgorithm()).isEqualTo("CRC32C");
     }
@@ -73,7 +74,7 @@ class ObjectIntegrityVerifierTest {
     void verifyCommittedObject_sizeMismatch_throwsSizeMismatch() {
         StorageObjectEntity entity = sampleEntity();
         when(storageProvider.headObject("mediamesh-raw", entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(512L, "etag-1", null)));
+                .thenReturn(Optional.of(new ObjectMetadata(512L, "etag-1", null, null)));
 
         assertThatThrownBy(() -> verifier.verifyCommittedObject(entity, null))
                 .isInstanceOf(ApiException.class)
@@ -85,7 +86,7 @@ class ObjectIntegrityVerifierTest {
     void verifyCommittedObject_checksumMismatch_throwsChecksumMismatch() {
         StorageObjectEntity entity = sampleEntity();
         when(storageProvider.headObject("mediamesh-raw", entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "actual-crc")));
+                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "actual-crc", "FULL_OBJECT")));
 
         assertThatThrownBy(() -> verifier.verifyCommittedObject(entity, "expected-crc"))
                 .isInstanceOf(ApiException.class)
@@ -97,7 +98,7 @@ class ObjectIntegrityVerifierTest {
     void verifyCommittedObject_invalidMediaHeader_throwsInvalidMediaContainer() {
         StorageObjectEntity entity = sampleEntity();
         when(storageProvider.headObject("mediamesh-raw", entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "crc-ok")));
+                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", "crc-ok", "FULL_OBJECT")));
         when(storageProvider.readByteRange(eq("mediamesh-raw"), eq(entity.getObjectKey()), eq(0L), anyLong()))
                 .thenReturn("<html>not-video</html>".getBytes(StandardCharsets.UTF_8));
 
@@ -111,7 +112,7 @@ class ObjectIntegrityVerifierTest {
     void verifyCommittedObject_missingFullObjectChecksumWhenEnabled_throwsChecksumMismatch() {
         StorageObjectEntity entity = sampleEntity();
         when(storageProvider.headObject("mediamesh-raw", entity.getObjectKey()))
-                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", null)));
+                .thenReturn(Optional.of(new ObjectMetadata(1024L, "etag-1", null, null)));
 
         assertThatThrownBy(() -> verifier.verifyCommittedObject(entity, "crc-ok"))
                 .isInstanceOf(ApiException.class)
@@ -133,9 +134,10 @@ class ObjectIntegrityVerifierTest {
                 .thenReturn(new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
 
         VerifiedObject verified = flagOffVerifier.verifyCommittedObject(
-                entity, "client-only-crc", new ObjectMetadata(1024L, "etag-1", null));
+                entity, "client-only-crc", new ObjectMetadata(1024L, "etag-1", null, null));
         assertThat(verified.sizeBytes()).isEqualTo(1024L);
         assertThat(verified.etag()).isEqualTo("etag-1");
+        assertThat(verified.checksumType()).isNull();
         assertThat(verified.checksum()).isNull();
         assertThat(verified.checksumAlgorithm()).isNull();
     }

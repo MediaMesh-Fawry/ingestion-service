@@ -56,7 +56,11 @@ class PartGeometryTest {
         UUID mediaId = UUID.randomUUID();
         assertThat(PartGeometry.rawObjectKey(groupId, mediaId))
                 .isEqualTo("raw/" + groupId + "/" + mediaId);
+        assertThat(PartGeometry.rawGroupPrefix(groupId))
+                .isEqualTo("raw/" + groupId + "/");
         assertThat(PartGeometry.processedPrefix(groupId, mediaId))
                 .isEqualTo("processed/" + groupId + "/" + mediaId + "/");
+        assertThat(PartGeometry.processedGroupPrefix(groupId))
+                .isEqualTo("processed/" + groupId + "/");
     }
 }

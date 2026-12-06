@@ -74,6 +74,14 @@ public class StorageObjectEntity {
     @Column(name = "actual_size")
     private Long actualSize;
 
+    @Builder.Default
+    @Column(name = "processed_size_bytes", nullable = false)
+    private long processedSizeBytes = 0L;
+
+    @Builder.Default
+    @Column(name = "last_transcode_attempt", nullable = false)
+    private int lastTranscodeAttempt = 0;
+
     @Column(name = "part_size", nullable = false)
     private long partSize;
 
@@ -91,6 +99,9 @@ public class StorageObjectEntity {
 
     @Column(name = "checksum_algorithm", length = 32)
     private String checksumAlgorithm;
+
+    @Column(name = "checksum_type", length = 32)
+    private String checksumType;
 
     @Column(name = "expected_checksum", length = 16)
     private String expectedChecksum;
