@@ -24,7 +24,7 @@ spring:
       password: ${REDIS_PASSWORD:}
       timeout: 2s
   rabbitmq:
-    addresses: ${RABBITMQ_ADDRESSES:amqp://admin:admin@localhost:5672}
+    addresses: ${RABBITMQ_ADDRESSES:amqp://ingestion:ingestion@localhost:5672}
 
     # Publisher Reliability
     publisher-confirm-type: correlated
