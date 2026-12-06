@@ -32,7 +32,7 @@ public final class EventPayloadReader {
 
     public static String optionalNonBlankText(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        if (child == null || child.isNull() || child.isMissingNode()) {
+        if (child == null || child.isNull()) {
             return null;
         }
         if (!child.isString()) {
@@ -64,7 +64,7 @@ public final class EventPayloadReader {
 
     public static long optionalNonNegativeLong(JsonNode node, String field, long defaultValue) {
         JsonNode child = node.get(field);
-        if (child == null || child.isNull() || child.isMissingNode()) {
+        if (child == null || child.isNull()) {
             return defaultValue;
         }
         if (!child.isIntegralNumber() || !child.canConvertToLong()) {

@@ -15,11 +15,12 @@ public interface EventPublisher {
             UUID libraryId,
             UUID uploadedByUserId,
             String title,
-            String fileName,
+            String originalFileName,
             String mimeType,
             long fileSizeBytes,
             String rawBucket,
             String rawObjectKey,
             String etag,
-            String correlationId) {}
+            String correlationId) {
+    }
 }

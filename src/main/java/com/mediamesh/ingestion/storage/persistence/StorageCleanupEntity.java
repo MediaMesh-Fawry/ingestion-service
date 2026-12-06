@@ -10,11 +10,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 /**
  * JPA entity for {@code storage_cleanup}, holding outbox-style deferred S3 cleanup tasks.
@@ -22,9 +22,8 @@ import lombok.Setter;
 @Entity
 @Table(name = "storage_cleanup")
 @Getter
-@Setter
 @Builder
-@NoArgsConstructor
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor
 public class StorageCleanupEntity {
 
@@ -56,5 +55,60 @@ public class StorageCleanupEntity {
         if (runAfter == null) {
             runAfter = Instant.now();
         }
+    }
+
+    /**
+     * Creates a placeholder {@code ABORT_MP} cleanup task used during session allocation
+     * before a provider upload ID has been issued.
+     */
+    public static StorageCleanupEntity placeholderAbort(String bucket, String objectKey, Instant runAfter) {
+        return StorageCleanupEntity.builder()
+                .kind(CleanupKind.ABORT_MP)
+                .bucket(bucket)
+                .objectKey(objectKey)
+                .providerUploadId(null)
+                .attempts(0)
+                .runAfter(runAfter)
+                .build();
+    }
+
+    /**
+     * Creates an {@code ABORT_MP} cleanup task for an existing upload session.
+     */
+    public static StorageCleanupEntity abortMultipart(StorageObjectEntity entity, Instant runAfter) {
+        return StorageCleanupEntity.builder()
+                .kind(CleanupKind.ABORT_MP)
+                .bucket(entity.getBucket())
+                .objectKey(entity.getObjectKey())
+                .providerUploadId(entity.getProviderUploadId())
+                .attempts(0)
+                .runAfter(runAfter)
+                .build();
+    }
+
+    /**
+     * Creates a {@code DELETE_OBJECT} cleanup task for an existing upload session.
+     */
+    public static StorageCleanupEntity deleteObject(StorageObjectEntity entity, Instant runAfter) {
+        return StorageCleanupEntity.builder()
+                .kind(CleanupKind.DELETE_OBJECT)
+                .bucket(entity.getBucket())
+                .objectKey(entity.getObjectKey())
+                .attempts(0)
+                .runAfter(runAfter)
+                .build();
+    }
+
+    /**
+     * Creates a {@code DELETE_PREFIX} cleanup task for a bucket prefix.
+     */
+    public static StorageCleanupEntity deletePrefix(String bucket, String prefix, Instant runAfter) {
+        return StorageCleanupEntity.builder()
+                .kind(CleanupKind.DELETE_PREFIX)
+                .bucket(bucket)
+                .objectKey(prefix)
+                .attempts(0)
+                .runAfter(runAfter)
+                .build();
     }
 }

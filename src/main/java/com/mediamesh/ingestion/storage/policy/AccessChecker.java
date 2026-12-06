@@ -8,6 +8,4 @@ import java.util.UUID;
 public interface AccessChecker {
 
     boolean canUpload(UUID userId, UUID groupId, UUID libraryId);
-
-    boolean canDelete(UUID userId, UUID mediaId);
 }

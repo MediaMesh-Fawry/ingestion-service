@@ -58,41 +58,40 @@ class StoragePersistenceTest {
 
         Instant now = Instant.now();
         int pendingRows = transactionTemplate.execute(
-                status -> storageObjectRepository.markPendingWithProviderUploadId(uploadId, "mp-123", now));
+                status -> storageObjectRepository.markPendingWithProviderUploadId(uploadId, "mp-123"));
         assertThat(pendingRows).isEqualTo(1);
 
         int duplicatePendingRows = transactionTemplate.execute(
-                status -> storageObjectRepository.markPendingWithProviderUploadId(uploadId, "mp-999", now));
+                status -> storageObjectRepository.markPendingWithProviderUploadId(uploadId, "mp-999"));
         assertThat(duplicatePendingRows).isZero();
 
         Instant extendedExpiry = initialExpiry.plus(2, ChronoUnit.HOURS);
         int slid = transactionTemplate.execute(
-                status -> storageObjectRepository.slideExpiresAt(uploadId, extendedExpiry, now));
+                status -> storageObjectRepository.slideExpiresAt(uploadId, extendedExpiry));
         assertThat(slid).isEqualTo(1);
 
         int backwardsSlide = transactionTemplate.execute(
-                status -> storageObjectRepository.slideExpiresAt(uploadId, initialExpiry, now));
+                status -> storageObjectRepository.slideExpiresAt(uploadId, initialExpiry));
         assertThat(backwardsSlide).isZero();
 
         int committingRows = transactionTemplate.execute(status -> storageObjectRepository.transitionStatus(
-                uploadId, List.of(StorageObjectStatus.PENDING), StorageObjectStatus.COMMITTING, now));
+                uploadId, List.of(StorageObjectStatus.PENDING), StorageObjectStatus.COMMITTING));
         assertThat(committingRows).isEqualTo(1);
 
         int concurrentCommitting = transactionTemplate.execute(status -> storageObjectRepository.transitionStatus(
-                uploadId, List.of(StorageObjectStatus.PENDING), StorageObjectStatus.COMMITTING, now));
+                uploadId, List.of(StorageObjectStatus.PENDING), StorageObjectStatus.COMMITTING));
         assertThat(concurrentCommitting).isZero();
 
         int committedRows = transactionTemplate.execute(status -> storageObjectRepository.markCommittedWithActualSize(
-                uploadId, 12_582_912L, "etag-abc-2", "crc32c-val", "CRC32C", "FULL_OBJECT", now));
+                uploadId, 12_582_912L, "etag-abc-2", "crc32c-val", "CRC32C", "FULL_OBJECT"));
         assertThat(committedRows).isEqualTo(1);
 
-        Instant deletedAt = Instant.now();
         int deletedRows = transactionTemplate.execute(
-                status -> storageObjectRepository.markDeletedByMediaId(mediaId, deletedAt, deletedAt));
+                status -> storageObjectRepository.markDeletedByMediaId(mediaId));
         assertThat(deletedRows).isEqualTo(1);
 
         int secondDelete = transactionTemplate.execute(
-                status -> storageObjectRepository.markDeletedByMediaId(mediaId, deletedAt, deletedAt));
+                status -> storageObjectRepository.markDeletedByMediaId(mediaId));
         assertThat(secondDelete).isZero();
 
         StorageObjectEntity finalRow = storageObjectRepository.findByMediaId(mediaId).orElseThrow();
@@ -184,7 +183,8 @@ class StoragePersistenceTest {
         assertThat(storageCleanupRepository.findById(withUploadId.getId())).isPresent();
 
         List<StorageCleanupEntity> claimed = transactionTemplate.execute(
-                status -> storageCleanupRepository.claimDueTasks(Instant.now(), 10));
+                status -> storageCleanupRepository.claimDueTasksWithLease(
+                        Instant.now(), Instant.now().plus(5, ChronoUnit.MINUTES), 10));
         assertThat(claimed)
                 .extracting(StorageCleanupEntity::getId)
                 .contains(withUploadId.getId());
@@ -198,5 +198,57 @@ class StoragePersistenceTest {
                 storageCleanupRepository.findById(withUploadId.getId()).orElseThrow();
         assertThat(reloaded.getAttempts()).isEqualTo(1);
         assertThat(reloaded.getRunAfter()).isAfter(Instant.now().plus(5, ChronoUnit.MINUTES));
+    }
+
+    @Test
+    void recordChecksumMismatchHandlesRollbackAndFailTransitions() {
+        UUID uploadId = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        storageObjectRepository.save(StorageObjectEntity.builder()
+                .uploadId(uploadId)
+                .mediaId(mediaId)
+                .groupId(UUID.randomUUID())
+                .libraryId(UUID.randomUUID())
+                .userId(UUID.randomUUID())
+                .fileName("mismatch.mp4")
+                .bucket("mediamesh-raw")
+                .objectKey("raw/test/" + mediaId)
+                .status(StorageObjectStatus.PENDING)
+                .declaredSize(4096L)
+                .partSize(8_388_608L)
+                .totalParts(1)
+                .contentType("video/mp4")
+                .expiresAt(now.plus(1, ChronoUnit.HOURS))
+                .build());
+
+        int claimed1 = transactionTemplate.execute(
+                status -> storageObjectRepository.claimForCommit(uploadId, "AAAA", now));
+        assertThat(claimed1).isEqualTo(1);
+
+        int rolledBack = transactionTemplate.execute(
+                status -> storageObjectRepository.recordChecksumMismatch(
+                        uploadId, StorageObjectStatus.PENDING));
+        assertThat(rolledBack).isEqualTo(1);
+
+        StorageObjectEntity afterRollback = storageObjectRepository.findById(uploadId).orElseThrow();
+        assertThat(afterRollback.getStatus()).isEqualTo(StorageObjectStatus.PENDING);
+        assertThat(afterRollback.getChecksumMismatchCount()).isEqualTo(1);
+        assertThat(afterRollback.getExpectedChecksum()).isNull();
+
+        int claimed2 = transactionTemplate.execute(
+                status -> storageObjectRepository.claimForCommit(uploadId, "BBBB", now));
+        assertThat(claimed2).isEqualTo(1);
+
+        int failed = transactionTemplate.execute(
+                status -> storageObjectRepository.recordChecksumMismatch(
+                        uploadId, StorageObjectStatus.FAILED));
+        assertThat(failed).isEqualTo(1);
+
+        StorageObjectEntity afterFail = storageObjectRepository.findById(uploadId).orElseThrow();
+        assertThat(afterFail.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
+        assertThat(afterFail.getChecksumMismatchCount()).isEqualTo(2);
+        assertThat(afterFail.getExpectedChecksum()).isNull();
     }
 }

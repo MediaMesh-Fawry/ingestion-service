@@ -2,7 +2,6 @@ package com.mediamesh.ingestion.messaging.handlers;
 
 import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
@@ -40,15 +39,9 @@ public class MediaDeletionService {
 
         StorageObjectStatus status = entity.getStatus();
         if (status == StorageObjectStatus.COMMITTED) {
-            if (storageObjectRepository.markDeletedByMediaId(mediaId, now, now) == 1
+            if (storageObjectRepository.markDeletedByMediaId(mediaId) == 1
                     && enqueuePerMediaObjectDeletes) {
-                storageCleanupRepository.save(StorageCleanupEntity.builder()
-                        .kind(CleanupKind.DELETE_OBJECT)
-                        .bucket(entity.getBucket())
-                        .objectKey(entity.getObjectKey())
-                        .attempts(0)
-                        .runAfter(now)
-                        .build());
+                storageCleanupRepository.save(StorageCleanupEntity.deleteObject(entity, now));
                 enqueueDeletePrefix(
                         s3Properties.processedBucket(),
                         PartGeometry.processedPrefix(entity.getGroupId(), mediaId),
@@ -58,17 +51,9 @@ public class MediaDeletionService {
             int aborted = storageObjectRepository.transitionStatus(
                     entity.getUploadId(),
                     List.of(StorageObjectStatus.ALLOCATING, StorageObjectStatus.PENDING),
-                    StorageObjectStatus.ABORTED,
-                    now);
+                    StorageObjectStatus.ABORTED);
             if (aborted == 1) {
-                storageCleanupRepository.save(StorageCleanupEntity.builder()
-                        .kind(CleanupKind.ABORT_MP)
-                        .bucket(entity.getBucket())
-                        .objectKey(entity.getObjectKey())
-                        .providerUploadId(entity.getProviderUploadId())
-                        .attempts(0)
-                        .runAfter(now)
-                        .build());
+                storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));
             }
         } else if (status == StorageObjectStatus.COMMITTING) {
             // Tombstone catches late commit in TX2 or stuck-commit recovery.
@@ -79,14 +64,8 @@ public class MediaDeletionService {
         }
     }
 
-    /** Enqueues a {@link CleanupKind#DELETE_PREFIX} task in {@code storage_cleanup}. */
+    /** Enqueues a {@code DELETE_PREFIX} task in {@code storage_cleanup}. */
     public void enqueueDeletePrefix(String bucket, String prefix, Instant runAfter) {
-        storageCleanupRepository.save(StorageCleanupEntity.builder()
-                .kind(CleanupKind.DELETE_PREFIX)
-                .bucket(bucket)
-                .objectKey(prefix)
-                .attempts(0)
-                .runAfter(runAfter)
-                .build());
+        storageCleanupRepository.save(StorageCleanupEntity.deletePrefix(bucket, prefix, runAfter));
     }
 }

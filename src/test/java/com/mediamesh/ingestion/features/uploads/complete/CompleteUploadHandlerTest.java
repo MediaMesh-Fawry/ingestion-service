@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.features.uploads.complete;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,6 +17,8 @@ import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.messaging.EventPublisher;
+import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
+import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
@@ -28,6 +32,7 @@ import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier;
+import com.mediamesh.ingestion.storage.verification.UploadedPartsVerifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -46,7 +51,8 @@ class CompleteUploadHandlerTest {
     private final StorageObjectRepository objectRepo = mock(StorageObjectRepository.class);
     private final StorageCleanupRepository cleanupRepo = mock(StorageCleanupRepository.class);
     private final DeletedMediaTombstoneRepository mediaTombstoneRepo = mock(DeletedMediaTombstoneRepository.class);
-    private final DeletedLibraryTombstoneRepository libraryTombstoneRepo = mock(DeletedLibraryTombstoneRepository.class);
+    private final DeletedLibraryTombstoneRepository libraryTombstoneRepo = mock(
+            DeletedLibraryTombstoneRepository.class);
     private final DeletedGroupTombstoneRepository groupTombstoneRepo = mock(DeletedGroupTombstoneRepository.class);
     private final ObjectStorageProvider storageProvider = mock(ObjectStorageProvider.class);
     private final ObjectIntegrityVerifier integrityVerifier = mock(ObjectIntegrityVerifier.class);
@@ -64,29 +70,30 @@ class CompleteUploadHandlerTest {
         }
 
         @Override
-        public void commit(org.springframework.transaction.TransactionStatus status) {}
+        public void commit(org.springframework.transaction.TransactionStatus status) {
+        }
 
         @Override
-        public void rollback(org.springframework.transaction.TransactionStatus status) {}
+        public void rollback(org.springframework.transaction.TransactionStatus status) {
+        }
     });
 
+    private final TombstoneChecker tombstoneChecker = new TombstoneChecker(
+            mediaTombstoneRepo, libraryTombstoneRepo, groupTombstoneRepo);
+    private final UploadLifecycleService lifecycleService = new UploadLifecycleService(
+            objectRepo, cleanupRepo, tombstoneChecker, eventPublisher, s3Properties, txTemplate);
+
     private final CompleteUploadHandler handler = new CompleteUploadHandler(
-            objectRepo,
-            cleanupRepo,
-            mediaTombstoneRepo,
-            libraryTombstoneRepo,
-            groupTombstoneRepo,
+            lifecycleService,
             storageProvider,
-            integrityVerifier,
-            s3Properties,
-            txTemplate,
-            eventPublisher);
+            new UploadedPartsVerifier(s3Properties),
+            integrityVerifier);
 
     @Test
     void partSizeMismatchRollsBackOnFirstTwoAndAbortsOnThird() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String s3Crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String s3Crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
 
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
@@ -104,19 +111,22 @@ class CompleteUploadHandlerTest {
                     assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
                     assertThat(ex.getProperties()).containsEntry("badParts", List.of(1));
                 });
-        verify(objectRepo).incrementMismatchAndRollback(eq(uploadId), any());
+        verify(objectRepo).recordChecksumMismatch(uploadId, StorageObjectStatus.PENDING);
         verify(cleanupRepo, never()).save(any());
 
         // Attempt 3 (count=2 -> 3): fails and enqueues ABORT_MP
-        entity.setChecksumMismatchCount(2);
-        when(objectRepo.incrementMismatchAndFail(eq(uploadId), any())).thenReturn(1);
+        StorageObjectEntity exhaustedEntity = sampleEntity(uploadId, userId, 2);
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(exhaustedEntity));
+        when(storageProvider.listParts("mediamesh-raw", exhaustedEntity.getObjectKey(), "mp-1"))
+                .thenReturn(List.of(new UploadedPart(1, 4 * MIB, "e1", s3Crc)));
+        when(objectRepo.recordChecksumMismatch(uploadId, StorageObjectStatus.FAILED)).thenReturn(1);
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, req))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
 
-        verify(objectRepo).incrementMismatchAndFail(eq(uploadId), any());
+        verify(objectRepo).recordChecksumMismatch(uploadId, StorageObjectStatus.FAILED);
         ArgumentCaptor<StorageCleanupEntity> captor = ArgumentCaptor.forClass(StorageCleanupEntity.class);
         verify(cleanupRepo).save(captor.capture());
         assertThat(captor.getValue().getKind()).isEqualTo(CleanupKind.ABORT_MP);
@@ -127,7 +137,7 @@ class CompleteUploadHandlerTest {
     void postAssemblyFailureDeletesObjectAndCannotRollBack() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
 
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
@@ -137,10 +147,9 @@ class CompleteUploadHandlerTest {
         when(integrityVerifier.verifyCommittedObject(entity, crc))
                 .thenThrow(ApiException.checksumMismatch("post-assembly mismatch"));
         when(objectRepo.transitionStatus(
-                eq(uploadId),
-                eq(List.of(StorageObjectStatus.COMMITTING)),
-                eq(StorageObjectStatus.FAILED),
-                any())).thenReturn(1);
+                uploadId,
+                List.of(StorageObjectStatus.COMMITTING),
+                StorageObjectStatus.FAILED)).thenReturn(1);
 
         CompleteUploadRequest req = new CompleteUploadRequest(crc);
 
@@ -149,7 +158,7 @@ class CompleteUploadHandlerTest {
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
 
-        verify(objectRepo, never()).rollbackCommitToPending(any(), any());
+        verify(objectRepo, never()).rollbackCommitToPending(any());
         ArgumentCaptor<StorageCleanupEntity> captor = ArgumentCaptor.forClass(StorageCleanupEntity.class);
         verify(cleanupRepo).save(captor.capture());
         assertThat(captor.getValue().getKind()).isEqualTo(CleanupKind.DELETE_OBJECT);
@@ -159,7 +168,7 @@ class CompleteUploadHandlerTest {
     void fullObjectChecksumEnabledAllowsOmittingClientPartsAndUsesStorageChecksums() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
 
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
@@ -169,7 +178,7 @@ class CompleteUploadHandlerTest {
         when(integrityVerifier.verifyCommittedObject(entity, crc))
                 .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"));
         when(objectRepo.markCommittedWithActualSize(
-                        eq(uploadId), eq(8 * MIB), eq("e1-1"), eq(crc), eq("CRC32C"), eq("FULL_OBJECT"), any()))
+                uploadId, 8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"))
                 .thenReturn(1);
 
         CompleteUploadResponse response = handler.handle(uploadId, userId, new CompleteUploadRequest(crc));
@@ -185,23 +194,20 @@ class CompleteUploadHandlerTest {
                 "mediamesh-raw", "mediamesh-processed", true, false,
                 Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
                 5_497_558_138_880L, 65_536);
+        UploadLifecycleService flagOffLifecycle = new UploadLifecycleService(
+                objectRepo, cleanupRepo, tombstoneChecker, eventPublisher, flagOff, txTemplate);
         CompleteUploadHandler flagOffHandler = new CompleteUploadHandler(
-                objectRepo,
-                cleanupRepo,
-                mediaTombstoneRepo,
-                libraryTombstoneRepo,
-                groupTombstoneRepo,
+                flagOffLifecycle,
                 storageProvider,
-                integrityVerifier,
-                flagOff,
-                txTemplate,
-                eventPublisher);
+                new UploadedPartsVerifier(flagOff),
+                integrityVerifier);
 
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
 
-        // Storage returns no part CRC (flag off): completes with null spec CRC, sizes verified only
+        // Storage returns no part CRC (flag off): completes with null spec CRC, sizes
+        // verified only
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
         when(objectRepo.claimForCommit(eq(uploadId), eq(crc), any())).thenReturn(1);
@@ -210,7 +216,7 @@ class CompleteUploadHandlerTest {
         when(integrityVerifier.verifyCommittedObject(entity, crc))
                 .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", null, null, null));
         when(objectRepo.markCommittedWithActualSize(
-                        eq(uploadId), eq(8 * MIB), eq("e1-1"), eq(null), eq(null), eq(null), any()))
+                uploadId, 8 * MIB, "e1-1", null, null, null))
                 .thenReturn(1);
 
         CompleteUploadResponse response = flagOffHandler.handle(
@@ -218,8 +224,7 @@ class CompleteUploadHandlerTest {
 
         assertThat(response.checksum()).isNull();
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<ObjectStorageProvider.CompletedPartSpec>> specsCaptor =
-                ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ObjectStorageProvider.CompletedPartSpec>> specsCaptor = ArgumentCaptor.forClass(List.class);
         verify(storageProvider).completeMultipart(
                 eq("mediamesh-raw"), eq(entity.getObjectKey()), eq("mp-1"), specsCaptor.capture(), eq(crc));
         assertThat(specsCaptor.getValue().get(0).checksumCrc32c()).isNull();
@@ -229,12 +234,12 @@ class CompleteUploadHandlerTest {
     void tombstonedMediaInTx1AbortsUploadAndReturns410() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
 
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
         when(mediaTombstoneRepo.existsById(entity.getMediaId())).thenReturn(true);
-        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.ABORTED), any()))
+        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.ABORTED)))
                 .thenReturn(1);
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, new CompleteUploadRequest(crc)))
@@ -251,7 +256,7 @@ class CompleteUploadHandlerTest {
     void tombstonedMediaInTx2FailsUploadEnqueuesDeleteAndEmitsNoEvent() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
 
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
@@ -262,7 +267,7 @@ class CompleteUploadHandlerTest {
                 .thenReturn(List.of(new UploadedPart(1, 8 * MIB, "e1", crc)));
         when(integrityVerifier.verifyCommittedObject(entity, crc))
                 .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"));
-        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.FAILED), any()))
+        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.FAILED)))
                 .thenReturn(1);
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, new CompleteUploadRequest(crc)))
@@ -271,7 +276,7 @@ class CompleteUploadHandlerTest {
                 .isEqualTo(ErrorCode.GONE);
 
         verify(cleanupRepo).save(argThat(task -> task.getKind() == CleanupKind.DELETE_OBJECT));
-        verify(objectRepo, never()).markCommittedWithActualSize(any(), anyLong(), any(), any(), any(), any(), any());
+        verify(objectRepo, never()).markCommittedWithActualSize(any(), anyLong(), any(), any(), any(), any());
         verify(eventPublisher, never()).mediaUploaded(any());
     }
 
@@ -279,13 +284,13 @@ class CompleteUploadHandlerTest {
     void libraryTombstoneRejectsCompleteAndAbortsWithoutEmittingEvent() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
         StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
 
         when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
         when(mediaTombstoneRepo.existsById(entity.getMediaId())).thenReturn(false);
         when(libraryTombstoneRepo.existsById(entity.getLibraryId())).thenReturn(true);
-        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.ABORTED), any()))
+        when(objectRepo.transitionStatus(eq(uploadId), any(), eq(StorageObjectStatus.ABORTED)))
                 .thenReturn(1);
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, new CompleteUploadRequest(crc)))

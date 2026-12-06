@@ -13,9 +13,4 @@ public class AllowAllAccessChecker implements AccessChecker {
     public boolean canUpload(UUID userId, UUID groupId, UUID libraryId) {
         return true;
     }
-
-    @Override
-    public boolean canDelete(UUID userId, UUID mediaId) {
-        return true;
-    }
 }

@@ -60,7 +60,7 @@ public class TranscodingCompletedEventHandler implements MediaLifecycleEventHand
         }
 
         int updated = storageObjectRepository.updateTranscodeAttemptIfNewer(
-                mediaId, attempt, totalOutputBytes, now);
+                mediaId, attempt, totalOutputBytes);
         if (updated == 1 && attempt > 1) {
             for (int k = 1; k < attempt; k++) {
                 mediaDeletionService.enqueueDeletePrefix(

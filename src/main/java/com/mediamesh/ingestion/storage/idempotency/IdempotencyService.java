@@ -56,27 +56,6 @@ public class IdempotencyService {
     private final IdempotencyProperties properties;
 
     /**
-     * Executes {@code action} with idempotency deduplication when
-     * {@code idempotencyKey} is non-blank.
-     */
-    public <T> T execute(
-            String operation,
-            UUID userId,
-            String idempotencyKey,
-            Object requestPayload,
-            Class<T> responseType,
-            Supplier<T> action) {
-        return execute(
-                operation,
-                userId,
-                idempotencyKey,
-                requestPayload,
-                objectMapper.constructType(responseType),
-                result -> true,
-                action);
-    }
-
-    /**
      * Executes {@code action} with idempotency deduplication, supporting generic
      * {@link JavaType} response deserialization and conditional caching via
      * {@code shouldCache}.

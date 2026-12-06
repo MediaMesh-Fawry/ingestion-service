@@ -14,7 +14,7 @@ class Crc32cValidatorTest {
 
     @Test
     void acceptsValidFourByteBase64() {
-        String valid = Crc32cCombiner.computeBase64("hello".getBytes());
+        String valid = Crc32cTestHelper.computeBase64("hello".getBytes());
         assertThat(validator.validate(new Sample(valid))).isEmpty();
         assertThat(validator.validate(new Sample("  " + valid + "  "))).isEmpty();
     }

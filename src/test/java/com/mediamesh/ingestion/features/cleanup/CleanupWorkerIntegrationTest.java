@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.features.cleanup;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.mediamesh.ingestion.TestcontainersConfiguration;
@@ -138,7 +140,7 @@ class CleanupWorkerIntegrationTest {
         InitUploadResponse completedInS3 = initHandler.handle(okUserId, new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-ok.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x44);
-        String validCrc = Crc32cCombiner.computeBase64(validMp4);
+        String validCrc = Crc32cTestHelper.computeBase64(validMp4);
         PresignPartsResponse okPresign = presignPartsHandler.handle(
                 completedInS3.uploadId(),
                 okUserId,
@@ -167,7 +169,7 @@ class CleanupWorkerIntegrationTest {
         InitUploadResponse spoofedInS3 = initHandler.handle(spoofedUserId, new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-spoofed.mp4", null, "video/mp4", 8L * MIB));
         byte[] spoofedBytes = filledBytes(8 * MIB, (byte) 0x55);
-        String spoofedCrc = Crc32cCombiner.computeBase64(spoofedBytes);
+        String spoofedCrc = Crc32cTestHelper.computeBase64(spoofedBytes);
         PresignPartsResponse spoofedPresign = presignPartsHandler.handle(
                 spoofedInS3.uploadId(),
                 spoofedUserId,
@@ -183,7 +185,7 @@ class CleanupWorkerIntegrationTest {
                 spoofedEntity.getProviderUploadId(),
                 List.of(new CompletedPartSpec(
                         1, spoofedParts.get(0).etag(), spoofedParts.get(0).checksumCrc32c())),
-                Crc32cCombiner.computeBase64(spoofedBytes));
+                Crc32cTestHelper.computeBase64(spoofedBytes));
 
         jdbcTemplate.update(
                 "UPDATE storage_objects SET status = 'COMMITTING', updated_at = ? WHERE upload_id = ?",
@@ -234,7 +236,7 @@ class CleanupWorkerIntegrationTest {
         InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
                 UUID.randomUUID(), UUID.randomUUID(), "stuck-tombstoned.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x45);
-        String crc = Crc32cCombiner.computeBase64(validMp4);
+        String crc = Crc32cTestHelper.computeBase64(validMp4);
         PresignPartsResponse signed = presignPartsHandler.handle(
                 stuck.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
         putPresigned(signed.parts().getFirst().url(), validMp4, crc);
@@ -278,7 +280,7 @@ class CleanupWorkerIntegrationTest {
         InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
                 groupId, libraryId, "stuck-lib-tombstoned.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x46);
-        String crc = Crc32cCombiner.computeBase64(validMp4);
+        String crc = Crc32cTestHelper.computeBase64(validMp4);
         PresignPartsResponse signed = presignPartsHandler.handle(
                 stuck.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
         putPresigned(signed.parts().getFirst().url(), validMp4, crc);

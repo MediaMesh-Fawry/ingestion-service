@@ -43,9 +43,9 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
-    "storage.outbox.enabled=false",
-    "storage.outbox.base-backoff=10ms",
-    "storage.outbox.max-backoff=50ms"
+        "storage.outbox.enabled=false",
+        "storage.outbox.base-backoff=10ms",
+        "storage.outbox.max-backoff=50ms"
 })
 class OutboxRelayIntegrationTest {
 
@@ -138,12 +138,12 @@ class OutboxRelayIntegrationTest {
         assertThat(firstJson.get("eventType").asString()).isEqualTo("MEDIA_UPLOADED");
         assertThat(firstJson.get("producer").asString()).isEqualTo("ingestion-service");
         assertThat(firstJson.get("payload").get("mediaId").asString()).isEqualTo(firstMediaId.toString());
-        assertThat(firstJson.get("payload").get("fileName").asString()).isEqualTo("first.mp4");
+        assertThat(firstJson.get("payload").get("originalFileName").asString()).isEqualTo("first.mp4");
         assertThat(firstJson.get("payload").get("etag").asString()).isEqualTo("etag-first.mp4");
         assertThat(firstJson.get("payload").has("visibility")).isFalse();
 
         assertThat(secondJson.get("payload").get("mediaId").asString()).isEqualTo(secondMediaId.toString());
-        assertThat(secondJson.get("payload").get("fileName").asString()).isEqualTo("second.mp4");
+        assertThat(secondJson.get("payload").get("originalFileName").asString()).isEqualTo("second.mp4");
     }
 
     @Test
@@ -215,8 +215,8 @@ class OutboxRelayIntegrationTest {
         int count = 5;
         for (int i = 0; i < count; i++) {
             int idx = i;
-            transactionTemplate.executeWithoutResult(status ->
-                    outboxEventPublisher.mediaUploaded(sampleEvent(UUID.randomUUID(), "concurrent-" + idx + ".mp4")));
+            transactionTemplate.executeWithoutResult(status -> outboxEventPublisher
+                    .mediaUploaded(sampleEvent(UUID.randomUUID(), "concurrent-" + idx + ".mp4")));
         }
 
         CountDownLatch startGate = new CountDownLatch(1);
@@ -243,7 +243,7 @@ class OutboxRelayIntegrationTest {
         assertThat(received).hasSize(count);
     }
 
-    private static MediaUploadedEvent sampleEvent(UUID mediaId, String fileName) {
+    private static MediaUploadedEvent sampleEvent(UUID mediaId, String originalFileName) {
         UUID groupId = UUID.randomUUID();
         return new MediaUploadedEvent(
                 mediaId,
@@ -251,12 +251,12 @@ class OutboxRelayIntegrationTest {
                 UUID.randomUUID(),
                 UUID.randomUUID(),
                 "Sample Title",
-                fileName,
+                originalFileName,
                 "video/mp4",
                 1024L,
                 "mediamesh-raw",
                 "raw/" + groupId + "/" + mediaId,
-                "etag-" + fileName,
+                "etag-" + originalFileName,
                 UUID.randomUUID().toString());
     }
 }

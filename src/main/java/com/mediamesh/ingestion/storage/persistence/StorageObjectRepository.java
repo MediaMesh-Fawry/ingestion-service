@@ -23,42 +23,54 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
 
     List<StorageObjectEntity> findByGroupId(UUID groupId);
 
+    List<StorageObjectEntity> findByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(
+            StorageObjectStatus status, Instant cutoff, Pageable pageable);
+
+    List<StorageObjectEntity> findByStatusAndUpdatedAtBeforeOrderByUpdatedAtAsc(
+            StorageObjectStatus status, Instant cutoff, Pageable pageable);
+
+    default List<StorageObjectEntity> findExpiredPending(Instant now, Pageable pageable) {
+        return findByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(StorageObjectStatus.PENDING, now, pageable);
+    }
+
+    default List<StorageObjectEntity> findStuckCommitting(Instant cutoff, Pageable pageable) {
+        return findByStatusAndUpdatedAtBeforeOrderByUpdatedAtAsc(StorageObjectStatus.COMMITTING, cutoff, pageable);
+    }
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING,
+            SET s.status = PENDING,
                 s.providerUploadId = :providerUploadId,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.ALLOCATING
+              AND s.status = ALLOCATING
             """)
     int markPendingWithProviderUploadId(
             @Param("uploadId") UUID uploadId,
-            @Param("providerUploadId") String providerUploadId,
-            @Param("now") Instant now);
+            @Param("providerUploadId") String providerUploadId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
             SET s.status = :target,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
               AND s.status IN :allowedFrom
             """)
     int transitionStatus(
             @Param("uploadId") UUID uploadId,
             @Param("allowedFrom") Collection<StorageObjectStatus> allowedFrom,
-            @Param("target") StorageObjectStatus target,
-            @Param("now") Instant now);
+            @Param("target") StorageObjectStatus target);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING,
+            SET s.status = COMMITTING,
                 s.expectedChecksum = :expectedChecksum,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING
+              AND s.status = PENDING
               AND s.expiresAt > :now
             """)
     int claimForCommit(
@@ -69,49 +81,40 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING,
+            SET s.status = PENDING,
                 s.expectedChecksum = null,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
+              AND s.status = COMMITTING
             """)
-    int rollbackCommitToPending(@Param("uploadId") UUID uploadId, @Param("now") Instant now);
+    int rollbackCommitToPending(@Param("uploadId") UUID uploadId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING,
+            SET s.status = :targetStatus,
                 s.checksumMismatchCount = s.checksumMismatchCount + 1,
                 s.expectedChecksum = null,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
+              AND s.status = COMMITTING
             """)
-    int incrementMismatchAndRollback(@Param("uploadId") UUID uploadId, @Param("now") Instant now);
+    int recordChecksumMismatch(
+            @Param("uploadId") UUID uploadId,
+            @Param("targetStatus") StorageObjectStatus targetStatus);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.FAILED,
-                s.checksumMismatchCount = s.checksumMismatchCount + 1,
-                s.updatedAt = :now
-            WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
-            """)
-    int incrementMismatchAndFail(@Param("uploadId") UUID uploadId, @Param("now") Instant now);
-
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTED,
+            SET s.status = COMMITTED,
                 s.actualSize = :actualSize,
                 s.etag = :etag,
                 s.checksum = :checksum,
                 s.checksumAlgorithm = :checksumAlgorithm,
                 s.checksumType = :checksumType,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
+              AND s.status = COMMITTING
             """)
     int markCommittedWithActualSize(
             @Param("uploadId") UUID uploadId,
@@ -119,67 +122,45 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("etag") String etag,
             @Param("checksum") String checksum,
             @Param("checksumAlgorithm") String checksumAlgorithm,
-            @Param("checksumType") String checksumType,
-            @Param("now") Instant now);
+            @Param("checksumType") String checksumType);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
-            SET s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.DELETED,
-                s.deletedAt = :deletedAt,
-                s.updatedAt = :now
+            SET s.status = DELETED,
+                s.deletedAt = CURRENT_TIMESTAMP,
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.mediaId = :mediaId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTED
+              AND s.status = COMMITTED
               AND s.deletedAt IS NULL
             """)
-    int markDeletedByMediaId(
-            @Param("mediaId") UUID mediaId,
-            @Param("deletedAt") Instant deletedAt,
-            @Param("now") Instant now);
+    int markDeletedByMediaId(@Param("mediaId") UUID mediaId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
             SET s.lastTranscodeAttempt = :attempt,
                 s.processedSizeBytes = :processedSizeBytes,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.mediaId = :mediaId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTED
+              AND s.status = COMMITTED
               AND s.lastTranscodeAttempt < :attempt
             """)
     int updateTranscodeAttemptIfNewer(
             @Param("mediaId") UUID mediaId,
             @Param("attempt") int attempt,
-            @Param("processedSizeBytes") long processedSizeBytes,
-            @Param("now") Instant now);
+            @Param("processedSizeBytes") long processedSizeBytes);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
             SET s.expiresAt = :newExpiresAt,
-                s.updatedAt = :now
+                s.updatedAt = CURRENT_TIMESTAMP
             WHERE s.uploadId = :uploadId
-              AND s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING
+              AND s.status = PENDING
               AND s.expiresAt < :newExpiresAt
             """)
     int slideExpiresAt(
             @Param("uploadId") UUID uploadId,
-            @Param("newExpiresAt") Instant newExpiresAt,
-            @Param("now") Instant now);
-
-    @Query("""
-            SELECT s FROM StorageObjectEntity s
-            WHERE s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.PENDING
-              AND s.expiresAt < :now
-            ORDER BY s.expiresAt ASC
-            """)
-    List<StorageObjectEntity> findExpiredPending(@Param("now") Instant now, Pageable pageable);
-
-    @Query("""
-            SELECT s FROM StorageObjectEntity s
-            WHERE s.status = com.mediamesh.ingestion.storage.persistence.StorageObjectStatus.COMMITTING
-              AND s.updatedAt < :cutoff
-            ORDER BY s.updatedAt ASC
-            """)
-    List<StorageObjectEntity> findStuckCommitting(@Param("cutoff") Instant cutoff, Pageable pageable);
+            @Param("newExpiresAt") Instant newExpiresAt);
 }

@@ -1,14 +1,12 @@
 package com.mediamesh.ingestion.features.uploads.presign;
 
+import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.common.config.S3Properties;
-import com.mediamesh.ingestion.features.uploads.PresignedPartDto;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.PartPresignSpec;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.features.uploads.UploadSupport;
+import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
-import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.PresignedPartUrl;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
@@ -20,7 +18,6 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Presigns multipart part PUT URLs bound to client-computed CRC32C checksums.
@@ -31,18 +28,17 @@ public class PresignPartsHandler {
 
     private static final int MAX_INFLIGHT_PRESIGNS_PER_UPLOAD = PartGeometry.MAX_PRESIGN_PARTS;
 
-    private final StorageObjectRepository storageObjectRepository;
+    private final UploadLifecycleService uploadLifecycleService;
     private final ObjectStorageProvider objectStorageProvider;
     private final S3Properties s3Properties;
-    private final TransactionTemplate transactionTemplate;
     private final PresignInflightLimiter presignInflightLimiter;
 
     public PresignPartsResponse handle(UUID uploadId, UUID userId, PresignPartsRequest request) {
         List<ValidatedSpec> validated = validateSpecs(request.parts());
 
-        StorageObjectEntity entity = UploadSupport.requireOwnedUpload(storageObjectRepository, uploadId, userId);
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
         Instant now = Instant.now();
-        UploadSupport.requireUploadAcceptingParts(entity, now);
+        uploadLifecycleService.requireUploadAcceptingParts(entity, now);
 
         for (ValidatedSpec spec : validated) {
             if (spec.partNumber() < 1 || spec.partNumber() > entity.getTotalParts()) {
@@ -57,8 +53,7 @@ public class PresignPartsHandler {
         }
 
         try {
-            UploadSupport.slideUploadExpiration(
-                    storageObjectRepository, transactionTemplate, entity, s3Properties, now);
+            uploadLifecycleService.slideExpiration(entity, now);
 
             List<PresignedPartDto> presignedParts = new ArrayList<>(validated.size());
             for (ValidatedSpec spec : validated) {

@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public final class PartGeometry {
 
-    public static final long MIN_PART_SIZE_BYTES = 8L * 1024 * 1024;
+    private static final long MIN_PART_SIZE_BYTES = 8L * 1024 * 1024;
     public static final int MAX_PARTS = 10_000;
     public static final int MAX_PRESIGN_PARTS = 8;
     public static final int MAX_LIST_PARTS_PAGE = 1000;

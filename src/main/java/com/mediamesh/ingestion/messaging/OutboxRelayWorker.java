@@ -70,7 +70,7 @@ public class OutboxRelayWorker {
             Instant now = Instant.now();
             List<OutboxEventEntity> claimed = outboxEventRepository.claimDueEvents(
                     now, properties.batchSize());
-            if (claimed == null || claimed.isEmpty()) {
+            if (claimed.isEmpty()) {
                 return 0;
             }
 
@@ -78,7 +78,7 @@ public class OutboxRelayWorker {
             for (OutboxEventEntity event : claimed) {
                 try {
                     if (publishEvent(event)) {
-                        outboxEventRepository.markPublished(event.getEventId(), Instant.now());
+                        outboxEventRepository.markPublished(event.getEventId());
                         succeeded++;
                     }
                 } catch (InterruptedException ex) {
@@ -203,9 +203,6 @@ public class OutboxRelayWorker {
     }
 
     private static String truncateError(String error) {
-        if (error == null) {
-            return "Unknown error";
-        }
         return error.length() <= MAX_ERROR_LENGTH ? error : error.substring(0, MAX_ERROR_LENGTH);
     }
 }

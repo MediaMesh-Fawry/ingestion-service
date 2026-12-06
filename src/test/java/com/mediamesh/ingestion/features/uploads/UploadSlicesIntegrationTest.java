@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.features.uploads;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -20,6 +22,7 @@ import com.mediamesh.ingestion.features.uploads.presign.PresignPartsHandler;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.PartPresignSpec;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsResponse;
+import com.mediamesh.ingestion.features.uploads.presign.PresignedPartDto;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
@@ -113,8 +116,8 @@ class UploadSlicesIntegrationTest {
 
         byte[] part1 = mp4Bytes(8 * MIB, (byte) 0x1A);
         byte[] part2 = filledBytes(4 * MIB, (byte) 0x2B);
-        String crc1 = Crc32cCombiner.computeBase64(part1);
-        String crc2 = Crc32cCombiner.computeBase64(part2);
+        String crc1 = Crc32cTestHelper.computeBase64(part1);
+        String crc2 = Crc32cTestHelper.computeBase64(part2);
         String fullCrc32c = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, part1.length),
                 new PartChecksum(crc2, part2.length)));
@@ -130,7 +133,8 @@ class UploadSlicesIntegrationTest {
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc1))));
         putPresigned(presign1.parts().get(0), part1);
 
-        PartsBatchResponse batch = partsHandler.handle(allocated.uploadId(), userId);
+        PartsBatchResponse batch = partsHandler.handle(
+                allocated.uploadId(), userId, null, PartGeometry.MAX_LIST_PARTS_PAGE);
         assertThat(batch.uploadedParts()).hasSize(1);
         assertThat(batch.uploadedParts().get(0).partNumber()).isEqualTo(1);
         assertThat(batch.uploadedParts().get(0).size()).isEqualTo(8L * MIB);
@@ -193,8 +197,8 @@ class UploadSlicesIntegrationTest {
 
         byte[] part1 = mp4Bytes(8 * MIB, (byte) 0x55);
         byte[] part2 = filledBytes(4 * MIB, (byte) 0x66);
-        String crc1 = Crc32cCombiner.computeBase64(part1);
-        String crc2 = Crc32cCombiner.computeBase64(part2);
+        String crc1 = Crc32cTestHelper.computeBase64(part1);
+        String crc2 = Crc32cTestHelper.computeBase64(part2);
         String fullCrc = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, part1.length),
                 new PartChecksum(crc2, part2.length)));
@@ -234,16 +238,16 @@ class UploadSlicesIntegrationTest {
         byte[] htmlPayload = filledBytes(8 * MIB, (byte) ' ');
         byte[] htmlHeader = "<html><body>not a video</body></html>".getBytes(StandardCharsets.UTF_8);
         System.arraycopy(htmlHeader, 0, htmlPayload, 0, htmlHeader.length);
-        String crc = Crc32cCombiner.computeBase64(htmlPayload);
+        String crc = Crc32cTestHelper.computeBase64(htmlPayload);
 
         PresignPartsResponse presign = presignPartsHandler.handle(
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
         putPresigned(presign.parts().get(0).url(), htmlPayload, crc);
 
         assertThatThrownBy(() -> completeHandler.handle(
-                        allocated.uploadId(),
-                        userId,
-                        new CompleteUploadRequest(crc)))
+                allocated.uploadId(),
+                userId,
+                new CompleteUploadRequest(crc)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_MEDIA_CONTAINER);
@@ -252,7 +256,8 @@ class UploadSlicesIntegrationTest {
         assertThat(failed.getStatus()).isEqualTo(StorageObjectStatus.FAILED);
         assertThat(storageCleanupRepository.findAll().stream()
                 .anyMatch(c -> c.getObjectKey().equals(failed.getObjectKey())
-                        && c.getKind() == CleanupKind.DELETE_OBJECT)).isTrue();
+                        && c.getKind() == CleanupKind.DELETE_OBJECT))
+                .isTrue();
     }
 
     @Test
@@ -266,11 +271,11 @@ class UploadSlicesIntegrationTest {
                 Timestamp.from(Instant.now().minus(5, ChronoUnit.MINUTES)),
                 allocated.uploadId());
 
-        String dummyCrc = Crc32cCombiner.computeBase64(new byte[] {1});
+        String dummyCrc = Crc32cTestHelper.computeBase64(new byte[] { 1 });
         assertThatThrownBy(() -> completeHandler.handle(
-                        allocated.uploadId(),
-                        userId,
-                        new CompleteUploadRequest(dummyCrc)))
+                allocated.uploadId(),
+                userId,
+                new CompleteUploadRequest(dummyCrc)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.GONE);
@@ -300,7 +305,7 @@ class UploadSlicesIntegrationTest {
                 UUID.randomUUID(), UUID.randomUUID(), "race.mp4", null, "video/mp4", 8L * MIB));
 
         byte[] bytes = mp4Bytes(8 * MIB, (byte) 0x77);
-        String crc = Crc32cCombiner.computeBase64(bytes);
+        String crc = Crc32cTestHelper.computeBase64(bytes);
         PresignPartsResponse presign = presignPartsHandler.handle(
                 allocated.uploadId(), userId, new PresignPartsRequest(List.of(new PartPresignSpec(1, crc))));
         putPresigned(presign.parts().get(0).url(), bytes, crc);
@@ -367,7 +372,7 @@ class UploadSlicesIntegrationTest {
                 activeGroupId, doomedLibraryId, "c.mp4", null, "video/mp4", 8L * MIB));
         deletedLibraryTombstoneRepository.insertIgnore(doomedLibraryId, activeGroupId);
 
-        String crc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3});
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
         assertThatThrownBy(() -> completeHandler.handle(
                 allocated.uploadId(), userId, new CompleteUploadRequest(crc)))
                 .isInstanceOf(ApiException.class)
@@ -399,7 +404,7 @@ class UploadSlicesIntegrationTest {
 
     private static byte[] mp4Bytes(int length, byte fill) {
         byte[] data = filledBytes(length, fill);
-        byte[] header = new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+        byte[] header = new byte[] { 0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm' };
         System.arraycopy(header, 0, data, 0, header.length);
         return data;
     }

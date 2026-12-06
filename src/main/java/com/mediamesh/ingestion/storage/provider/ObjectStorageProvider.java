@@ -52,10 +52,9 @@ public interface ObjectStorageProvider {
     List<String> listMultipartUploads(String bucket, String objectKeyPrefix);
 
     /**
-     * Finalizes a multipart upload from verified parts and optional full-object CRC32C checksum,
-     * returning the resulting object ETag and full-object checksum.
+     * Finalizes a multipart upload from verified parts and optional full-object CRC32C checksum.
      */
-    CompleteMultipartResult completeMultipart(
+    void completeMultipart(
             String bucket,
             String objectKey,
             String providerUploadId,
@@ -98,9 +97,6 @@ public interface ObjectStorageProvider {
 
     /** Part specification passed to complete a multipart upload. */
     record CompletedPartSpec(int partNumber, String etag, String checksumCrc32c) {}
-
-    /** Result returned after completing a multipart upload. */
-    record CompleteMultipartResult(String etag, String checksumCrc32c) {}
 
     /** Verified metadata of a committed object. */
     record ObjectMetadata(long sizeBytes, String etag, String checksumCrc32c, String checksumType) {}

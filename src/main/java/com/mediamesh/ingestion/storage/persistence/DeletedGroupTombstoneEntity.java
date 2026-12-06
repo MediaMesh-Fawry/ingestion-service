@@ -3,15 +3,12 @@ package com.mediamesh.ingestion.storage.persistence;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
-import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 /**
  * JPA entity for {@code deleted_group_tombstones} blocking late commits or transcodes
@@ -20,10 +17,7 @@ import lombok.Setter;
 @Entity
 @Table(name = "deleted_group_tombstones")
 @Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class DeletedGroupTombstoneEntity {
 
     @Id
@@ -32,11 +26,4 @@ public class DeletedGroupTombstoneEntity {
 
     @Column(name = "deleted_at", nullable = false, updatable = false)
     private Instant deletedAt;
-
-    @PrePersist
-    void onCreate() {
-        if (deletedAt == null) {
-            deletedAt = Instant.now();
-        }
-    }
 }

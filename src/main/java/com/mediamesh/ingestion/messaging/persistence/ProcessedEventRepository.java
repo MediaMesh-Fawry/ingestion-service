@@ -1,7 +1,6 @@
 package com.mediamesh.ingestion.messaging.persistence;
 
 import java.util.UUID;
-
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;

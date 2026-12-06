@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.features.uploads;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -56,22 +58,22 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "video.mp4",
+                  "filename": "video.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": 1024
                 }
                 """.formatted(UUID.randomUUID(), UUID.randomUUID());
 
         mockMvc.perform(post("/api/v1/uploads/init")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
         mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, "not-a-uuid")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, "not-a-uuid")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
@@ -79,15 +81,15 @@ class UploadApiIntegrationTest {
     @Test
     void invalidInitPayloadReturns400ValidationError() throws Exception {
         mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "fileName": "",
-                                  "contentType": "video/mp4",
-                                  "fileSizeBytes": -10
-                                }
-                                """))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "filename": "",
+                          "contentType": "video/mp4",
+                          "fileSizeBytes": -10
+                        }
+                        """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors").isArray());
@@ -99,46 +101,46 @@ class UploadApiIntegrationTest {
 
         // /complete with no body -> VALIDATION_ERROR (HttpMessageNotReadableException)
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", UUID.randomUUID())
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         // /complete with missing expectedChecksum -> CHECKSUM_REQUIRED
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", UUID.randomUUID())
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CHECKSUM_REQUIRED"));
 
         // /complete with invalid checksum length -> VALIDATION_ERROR
         String tooLongChecksum = "a".repeat(129);
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", UUID.randomUUID())
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"expectedChecksum\":\"" + tooLongChecksum + "\"}"))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedChecksum\":\"" + tooLongChecksum + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         // /presign with missing crc32c -> CHECKSUM_REQUIRED
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/parts/presign", UUID.randomUUID())
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"parts\":[{\"partNumber\":1}]}"))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"parts\":[{\"partNumber\":1}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CHECKSUM_REQUIRED"));
 
         // /presign with duplicate partNumber -> VALIDATION_ERROR
-        String validCrc = Crc32cCombiner.computeBase64(new byte[] {1, 2, 3, 4});
+        String validCrc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3, 4 });
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/parts/presign", UUID.randomUUID())
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"parts":[
-                                  {"partNumber":1,"crc32c":"%s"},
-                                  {"partNumber":1,"crc32c":"%s"}
-                                ]}
-                                """.formatted(validCrc, validCrc)))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"parts":[
+                          {"partNumber":1,"crc32c":"%s"},
+                          {"partNumber":1,"crc32c":"%s"}
+                        ]}
+                        """.formatted(validCrc, validCrc)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
@@ -150,7 +152,7 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "movie.mp4",
+                  "filename": "movie.mp4",
                   "title": "Movie",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
@@ -158,10 +160,10 @@ class UploadApiIntegrationTest {
                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), 12L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(initBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(initBody))
                 .andExpect(status().isCreated())
                 .andExpect(header().exists("Location"))
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -177,8 +179,8 @@ class UploadApiIntegrationTest {
 
         byte[] part1Bytes = mp4Bytes(8 * MIB, (byte) 0x11);
         byte[] part2Bytes = filledBytes(4 * MIB, (byte) 0x22);
-        String crc1 = Crc32cCombiner.computeBase64(part1Bytes);
-        String crc2 = Crc32cCombiner.computeBase64(part2Bytes);
+        String crc1 = Crc32cTestHelper.computeBase64(part1Bytes);
+        String crc2 = Crc32cTestHelper.computeBase64(part2Bytes);
         String fullCrc32c = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, part1Bytes.length),
                 new PartChecksum(crc2, part2Bytes.length)));
@@ -188,7 +190,7 @@ class UploadApiIntegrationTest {
 
         // Resume listing returns uploaded parts with size, no presigned URLs
         mockMvc.perform(get("/api/v1/uploads/{uploadId}/parts", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.uploadedParts[0].partNumber").value(1))
@@ -205,9 +207,9 @@ class UploadApiIntegrationTest {
                 """.formatted(fullCrc32c);
 
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(completeBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(completeBody))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PROCESSING"))
                 .andExpect(jsonPath("$.verifiedSizeBytes").value(12L * MIB))
@@ -222,16 +224,16 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "aborted.mp4",
+                  "filename": "aborted.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), 8L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(initBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(initBody))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -240,12 +242,12 @@ class UploadApiIntegrationTest {
                 .asString();
 
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/abort", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ABORTED"));
 
         mockMvc.perform(get("/api/v1/uploads/{uploadId}/parts", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("GONE"));
     }
@@ -262,25 +264,25 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "dedup.mp4",
+                  "filename": "dedup.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
                 """.formatted(groupId, libraryId, 4L * MIB);
 
         MvcResult first = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
 
         MvcResult replay = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -294,25 +296,25 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "other.mp4",
+                  "filename": "other.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
                 """.formatted(groupId, libraryId, 4L * MIB);
 
         mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(differentBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(differentBody))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
 
         MvcResult otherUserResult = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, otherUserId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, otherUserId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, idempotencyKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -327,23 +329,23 @@ class UploadApiIntegrationTest {
                 {
                   "groupId": "%s",
                   "libraryId": "%s",
-                  "fileName": "complete-dedup.mp4",
+                  "filename": "complete-dedup.mp4",
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), 2L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(initBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(initBody))
                 .andExpect(status().isCreated())
                 .andReturn();
 
         String uploadId = objectMapper.readTree(initResult.getResponse().getContentAsString())
                 .get("uploadId").asString();
         byte[] bytes = mp4Bytes(2 * MIB, (byte) 0x33);
-        String crc = Crc32cCombiner.computeBase64(bytes);
+        String crc = Crc32cTestHelper.computeBase64(bytes);
 
         PresignedPart part1 = presignPart(userId, uploadId, 1, crc);
         putPresigned(part1, bytes);
@@ -354,18 +356,18 @@ class UploadApiIntegrationTest {
 
         String completeKey = "complete-" + UUID.randomUUID();
         MvcResult firstComplete = mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, completeKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(completeBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, completeKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(completeBody))
                 .andExpect(status().isAccepted())
                 .andReturn();
 
         MvcResult replayComplete = mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, completeKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(completeBody))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, completeKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(completeBody))
                 .andExpect(status().isAccepted())
                 .andReturn();
 
@@ -384,11 +386,11 @@ class UploadApiIntegrationTest {
 
     private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/uploads/{uploadId}/parts/presign", uploadId)
-                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"parts":[{"partNumber":%d,"crc32c":"%s"}]}
-                                """.formatted(partNumber, crc32c)))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"parts":[{"partNumber":%d,"crc32c":"%s"}]}
+                        """.formatted(partNumber, crc32c)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.parts[0].headers['x-amz-checksum-crc32c']").value(crc32c))
@@ -411,11 +413,12 @@ class UploadApiIntegrationTest {
                 .isBetween(200, 299);
     }
 
-    private record PresignedPart(String url, java.util.Map<String, String> headers) {}
+    private record PresignedPart(String url, java.util.Map<String, String> headers) {
+    }
 
     private static byte[] mp4Bytes(int length, byte fill) {
         byte[] data = filledBytes(length, fill);
-        byte[] header = new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+        byte[] header = new byte[] { 0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm' };
         System.arraycopy(header, 0, data, 0, header.length);
         return data;
     }

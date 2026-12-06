@@ -3,9 +3,9 @@ package com.mediamesh.ingestion.messaging;
 import com.mediamesh.ingestion.common.config.RabbitTopologyConfig;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventEntity;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
+import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,7 +15,6 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Transactional outbox implementation of {@link EventPublisher}.
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OutboxEventPublisher implements EventPublisher {
@@ -35,7 +34,7 @@ public class OutboxEventPublisher implements EventPublisher {
         payload.put("libraryId", uuidToString(event.libraryId()));
         payload.put("uploadedByUserId", uuidToString(event.uploadedByUserId()));
         payload.put("title", event.title());
-        payload.put("fileName", event.fileName());
+        payload.put("originalFileName", event.originalFileName());
         payload.put("mimeType", event.mimeType());
         payload.put("fileSizeBytes", event.fileSizeBytes());
         payload.put("rawBucket", event.rawBucket());
@@ -46,6 +45,7 @@ public class OutboxEventPublisher implements EventPublisher {
                 ? event.correlationId()
                 : UUID.randomUUID().toString();
 
+        Instant now = Instant.now();
         OutboxEventEntity outboxEvent = OutboxEventEntity.builder()
                 .eventId(UUID.randomUUID())
                 .exchangeName(RabbitTopologyConfig.MEDIA_LIFECYCLE_EXCHANGE)
@@ -55,6 +55,8 @@ public class OutboxEventPublisher implements EventPublisher {
                 .aggregateId(event.mediaId())
                 .correlationId(correlationId)
                 .payload(payload)
+                .createdAt(now)
+                .nextRetryAt(now)
                 .build();
 
         outboxEventRepository.save(outboxEvent);

@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -87,7 +88,7 @@ class IdempotencyServiceTest {
     @Test
     void bypassesRedisWhenKeyIsNullOrBlank() {
         AtomicInteger calls = new AtomicInteger();
-        String result = service.execute("upload-init", UUID.randomUUID(), "   ", "req", String.class, () -> {
+        String result = execute("upload-init", UUID.randomUUID(), "   ", "req", String.class, () -> {
             calls.incrementAndGet();
             return "ok";
         });
@@ -103,8 +104,8 @@ class IdempotencyServiceTest {
         UUID userId = UUID.randomUUID();
 
         // Simulate first request in-flight by invoking nested second request inside supplier
-        assertThatThrownBy(() -> service.execute("upload-init", userId, "k1", "payload", String.class, () ->
-                service.execute("upload-init", userId, "k1", "payload", String.class, () -> "should-not-run")))
+        assertThatThrownBy(() -> execute("upload-init", userId, "k1", "payload", String.class, () ->
+                execute("upload-init", userId, "k1", "payload", String.class, () -> "should-not-run")))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
     }
@@ -115,7 +116,7 @@ class IdempotencyServiceTest {
         UUID userId = UUID.randomUUID();
         String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-fail";
 
-        assertThatThrownBy(() -> service.execute("upload-init", userId, "k-fail", "payload", String.class, () -> {
+        assertThatThrownBy(() -> execute("upload-init", userId, "k-fail", "payload", String.class, () -> {
             throw new IllegalStateException("boom");
         }))
                 .isInstanceOf(IllegalStateException.class);
@@ -130,7 +131,7 @@ class IdempotencyServiceTest {
         String redisKey = "ingestion:idempotency:upload-init:" + userId + ":k-race";
 
         // Case 1: Request A's lock expires and Request B acquires the key; Request A then fails.
-        assertThatThrownBy(() -> service.execute("upload-init", userId, "k-race", "payload", String.class, () -> {
+        assertThatThrownBy(() -> execute("upload-init", userId, "k-race", "payload", String.class, () -> {
             store.put(redisKey, "{\"state\":\"IN_PROGRESS\",\"fingerprint\":\"fp\",\"lockToken\":\"other-owner\"}");
             throw new IllegalStateException("late failure");
         }))
@@ -142,7 +143,7 @@ class IdempotencyServiceTest {
         store.clear();
         String completedByB =
                 "{\"state\":\"COMPLETED\",\"fingerprint\":\"fp\",\"responseJson\":\"\\\"from-B\\\"\",\"lockToken\":null}";
-        String resultA = service.execute("upload-init", userId, "k-race", "payload", String.class, () -> {
+        String resultA = execute("upload-init", userId, "k-race", "payload", String.class, () -> {
             store.put(redisKey, completedByB);
             return "from-A";
         });
@@ -163,7 +164,7 @@ class IdempotencyServiceTest {
         when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class)))
                 .thenThrow(new DataAccessResourceFailureException("Redis blip after commit"));
 
-        String result = service.execute("upload-init", userId, "k-post-fail", "payload", String.class, () -> "committed");
+        String result = execute("upload-init", userId, "k-post-fail", "payload", String.class, () -> "committed");
 
         assertThat(result).isEqualTo("committed");
         assertThat(store).containsKey(redisKey);
@@ -216,8 +217,8 @@ class IdempotencyServiceTest {
         map2.put("a", 1);
         map2.put("b", 2);
 
-        String first = service.execute("upload-init", userId, "k-map", map1, String.class, () -> "val-" + calls.incrementAndGet());
-        String replay = service.execute("upload-init", userId, "k-map", map2, String.class, () -> "val-" + calls.incrementAndGet());
+        String first = execute("upload-init", userId, "k-map", map1, String.class, () -> "val-" + calls.incrementAndGet());
+        String replay = execute("upload-init", userId, "k-map", map2, String.class, () -> "val-" + calls.incrementAndGet());
 
         assertThat(replay).isEqualTo(first);
         assertThat(calls).hasValue(1);
@@ -225,7 +226,7 @@ class IdempotencyServiceTest {
 
     @Test
     void rejectsBlankOperation() {
-        assertThatThrownBy(() -> service.execute(" ", UUID.randomUUID(), "k1", "payload", String.class, () -> "ok"))
+        assertThatThrownBy(() -> execute(" ", UUID.randomUUID(), "k1", "payload", String.class, () -> "ok"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -235,9 +236,26 @@ class IdempotencyServiceTest {
         when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
                 .thenThrow(new DataAccessResourceFailureException("Redis down"));
 
-        assertThatThrownBy(() -> service.execute("upload-init", userId, "k-down", "payload", String.class, () -> "ok"))
+        assertThatThrownBy(() -> execute("upload-init", userId, "k-down", "payload", String.class, () -> "ok"))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.STORAGE_UNAVAILABLE));
+    }
+
+    private <T> T execute(
+            String operation,
+            UUID userId,
+            String idempotencyKey,
+            Object requestPayload,
+            Class<T> responseType,
+            Supplier<T> action) {
+        return service.execute(
+                operation,
+                userId,
+                idempotencyKey,
+                requestPayload,
+                objectMapper.constructType(responseType),
+                result -> true,
+                action);
     }
 }

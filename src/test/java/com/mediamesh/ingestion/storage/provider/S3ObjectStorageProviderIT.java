@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.storage.provider;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -8,7 +10,6 @@ import com.mediamesh.ingestion.TestcontainersConfiguration;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
 import com.mediamesh.ingestion.common.config.S3Properties;
-import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompleteMultipartResult;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.PresignedPartUrl;
@@ -62,8 +63,8 @@ class S3ObjectStorageProviderIT {
 
         byte[] part1Bytes = filledBytes(8 * MIB, (byte) 0x11);
         byte[] part2Bytes = filledBytes(4 * MIB, (byte) 0x22);
-        String crc1 = Crc32cCombiner.computeBase64(part1Bytes);
-        String crc2 = Crc32cCombiner.computeBase64(part2Bytes);
+        String crc1 = Crc32cTestHelper.computeBase64(part1Bytes);
+        String crc2 = Crc32cTestHelper.computeBase64(part2Bytes);
         String fullCrc = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, part1Bytes.length),
                 new PartChecksum(crc2, part2Bytes.length)));
@@ -97,7 +98,7 @@ class S3ObjectStorageProviderIT {
         assertThat(parts.get(1).partNumber()).isEqualTo(2);
         assertThat(parts.get(1).sizeBytes()).isEqualTo(4L * MIB);
 
-        CompleteMultipartResult completeResult = storageProvider.completeMultipart(
+        storageProvider.completeMultipart(
                 bucket,
                 key,
                 uploadId,
@@ -105,7 +106,6 @@ class S3ObjectStorageProviderIT {
                         new CompletedPartSpec(2, parts.get(1).etag(), parts.get(1).checksumCrc32c()),
                         new CompletedPartSpec(1, parts.get(0).etag(), parts.get(0).checksumCrc32c())),
                 fullCrc);
-        assertThat(completeResult.etag()).isNotBlank();
 
         Optional<ObjectMetadata> metadata = storageProvider.headObject(bucket, key);
         assertThat(metadata).isPresent();
@@ -130,7 +130,7 @@ class S3ObjectStorageProviderIT {
 
         String uploadId = storageProvider.createMultipart(bucket, key, "video/mp4");
         byte[] bytes = filledBytes(1024, (byte) 0x33);
-        String crc = Crc32cCombiner.computeBase64(bytes);
+        String crc = Crc32cTestHelper.computeBase64(bytes);
         PresignedPartUrl part1Url = storageProvider.presignPart(
                 bucket, key, uploadId, 1, 1024L, crc, Duration.ofMinutes(5));
         putPresignedPart(part1Url.url(), bytes, crc);

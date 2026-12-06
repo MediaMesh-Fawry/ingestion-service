@@ -10,13 +10,11 @@ class AllowAllAccessCheckerTest {
     private final AllowAllAccessChecker checker = new AllowAllAccessChecker();
 
     @Test
-    void allowsUploadAndDeleteForAnyIds() {
+    void allowsUploadForAnyIds() {
         UUID userId = UUID.randomUUID();
         UUID groupId = UUID.randomUUID();
         UUID libraryId = UUID.randomUUID();
-        UUID mediaId = UUID.randomUUID();
 
         assertThat(checker.canUpload(userId, groupId, libraryId)).isTrue();
-        assertThat(checker.canDelete(userId, mediaId)).isTrue();
     }
 }

@@ -1,4 +1,4 @@
-package com.mediamesh.ingestion.features.uploads;
+package com.mediamesh.ingestion.features.uploads.presign;
 
 import java.time.Instant;
 import java.util.Map;
@@ -11,4 +11,5 @@ public record PresignedPartDto(
         String url,
         Map<String, String> headers,
         Instant expiresAt,
-        long expectedSizeBytes) {}
+        long expectedSizeBytes) {
+}

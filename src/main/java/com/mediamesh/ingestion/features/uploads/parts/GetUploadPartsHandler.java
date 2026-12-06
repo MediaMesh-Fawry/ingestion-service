@@ -1,11 +1,8 @@
 package com.mediamesh.ingestion.features.uploads.parts;
 
-import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.features.uploads.parts.PartsBatchResponse.UploadedPartDto;
-import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.features.uploads.UploadSupport;
+import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
-import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPartsPage;
 import java.time.Instant;
@@ -13,7 +10,6 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Lists already-uploaded multipart parts with their stored sizes and CRC32C checksums for resume.
@@ -22,22 +18,16 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class GetUploadPartsHandler {
 
-    private final StorageObjectRepository storageObjectRepository;
+    private final UploadLifecycleService uploadLifecycleService;
     private final ObjectStorageProvider objectStorageProvider;
-    private final S3Properties s3Properties;
-    private final TransactionTemplate transactionTemplate;
-
-    public PartsBatchResponse handle(UUID uploadId, UUID userId) {
-        return handle(uploadId, userId, null, PartGeometry.MAX_LIST_PARTS_PAGE);
-    }
 
     public PartsBatchResponse handle(
             UUID uploadId, UUID userId, Integer partNumberMarker, int maxParts) {
-        StorageObjectEntity entity = UploadSupport.requireOwnedUpload(storageObjectRepository, uploadId, userId);
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
 
         Instant now = Instant.now();
-        UploadSupport.requireUploadAcceptingParts(entity, now);
-        UploadSupport.slideUploadExpiration(storageObjectRepository, transactionTemplate, entity, s3Properties, now);
+        uploadLifecycleService.requireUploadAcceptingParts(entity, now);
+        uploadLifecycleService.slideExpiration(entity, now);
 
         UploadedPartsPage page = objectStorageProvider.listPartsPage(
                 entity.getBucket(),

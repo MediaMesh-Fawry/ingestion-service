@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.features.uploads;
 
+import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,7 +28,6 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
-import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompleteMultipartResult;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.PresignedPartUrl;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
@@ -86,8 +87,8 @@ class FullObjectChecksumIntegrationTest {
         UUID userId = UUID.randomUUID();
         byte[] p1 = filledBytes(8 * MIB, (byte) 0x11);
         byte[] p2 = filledBytes(4 * MIB, (byte) 0x22);
-        String crc1 = Crc32cCombiner.computeBase64(p1);
-        String crc2 = Crc32cCombiner.computeBase64(p2);
+        String crc1 = Crc32cTestHelper.computeBase64(p1);
+        String crc2 = Crc32cTestHelper.computeBase64(p2);
         String fullCrc = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, p1.length),
                 new PartChecksum(crc2, p2.length)));
@@ -111,9 +112,6 @@ class FullObjectChecksumIntegrationTest {
                 .thenReturn(List.of(
                         new UploadedPart(1, 8L * MIB, "etag1", crc1),
                         new UploadedPart(2, 4L * MIB, "etag2", crc2)));
-        when(objectStorageProvider.completeMultipart(
-                eq(entity.getBucket()), eq(entity.getObjectKey()), eq("mp-full-1"), any(), eq(fullCrc)))
-                .thenReturn(new CompleteMultipartResult("etag-full-2", fullCrc));
         when(objectStorageProvider.headObject(entity.getBucket(), entity.getObjectKey()))
                 .thenReturn(Optional.of(new ObjectMetadata(12L * MIB, "etag-full-2", fullCrc, "FULL_OBJECT")));
         when(objectStorageProvider.readByteRange(eq(entity.getBucket()), eq(entity.getObjectKey()), eq(0L), anyLong()))
@@ -136,8 +134,8 @@ class FullObjectChecksumIntegrationTest {
     void fullObjectChecksumEnabledRejectsWrongComposite() {
         UUID userId = UUID.randomUUID();
         byte[] p1 = filledBytes(8 * MIB, (byte) 0x33);
-        String crc1 = Crc32cCombiner.computeBase64(p1);
-        String wrongCrc = Crc32cCombiner.computeBase64(new byte[] {9, 8, 7, 6});
+        String crc1 = Crc32cTestHelper.computeBase64(p1);
+        String wrongCrc = Crc32cTestHelper.computeBase64(new byte[] {9, 8, 7, 6});
 
         when(objectStorageProvider.createMultipart(anyString(), anyString(), anyString())).thenReturn("mp-full-2");
 

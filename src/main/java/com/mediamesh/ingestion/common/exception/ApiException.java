@@ -25,15 +25,11 @@ public class ApiException extends RuntimeException {
         this(errorCode, message, null, null, null, null);
     }
 
-    public ApiException(ErrorCode errorCode, String message, Throwable cause) {
+    private ApiException(ErrorCode errorCode, String message, Throwable cause) {
         this(errorCode, message, null, null, null, cause);
     }
 
-    public ApiException(ErrorCode errorCode, String message, List<ValidationErrorDetail> details) {
-        this(errorCode, message, details, null, null, null);
-    }
-
-    public ApiException(ErrorCode errorCode, String message, Integer retryAfterSeconds) {
+    private ApiException(ErrorCode errorCode, String message, Integer retryAfterSeconds) {
         this(errorCode, message, null, null, retryAfterSeconds, null);
     }
 
@@ -65,10 +61,6 @@ public class ApiException extends RuntimeException {
 
     public static ApiException uploadNotFound(Object uploadId) {
         return new ApiException(ErrorCode.NOT_FOUND, "Upload not found: " + uploadId);
-    }
-
-    public static ApiException mediaNotFound(Object mediaId) {
-        return new ApiException(ErrorCode.NOT_FOUND, "Media not found: " + mediaId);
     }
 
     public static ApiException conflict(String message) {
@@ -125,10 +117,6 @@ public class ApiException extends RuntimeException {
                 Map.of("badParts", List.of()),
                 null,
                 null);
-    }
-
-    public static ApiException partsMissing(String message) {
-        return new ApiException(ErrorCode.PARTS_MISSING, message);
     }
 
     public static ApiException partsMissing(String message, List<Integer> missingParts) {

@@ -28,12 +28,12 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE OutboxEventEntity o
-            SET o.status = com.mediamesh.ingestion.messaging.persistence.OutboxStatus.PUBLISHED,
-                o.publishedAt = :publishedAt
+            SET o.status = PUBLISHED,
+                o.publishedAt = CURRENT_TIMESTAMP
             WHERE o.eventId = :eventId
-              AND o.status = com.mediamesh.ingestion.messaging.persistence.OutboxStatus.PENDING
+              AND o.status = PENDING
             """)
-    int markPublished(@Param("eventId") UUID eventId, @Param("publishedAt") Instant publishedAt);
+    int markPublished(@Param("eventId") UUID eventId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -42,16 +42,22 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, 
                 o.lastError = :lastError,
                 o.nextRetryAt = :nextRetryAt,
                 o.status = CASE
-                    WHEN o.attempts + 1 >= :maxAttempts
-                    THEN com.mediamesh.ingestion.messaging.persistence.OutboxStatus.DEAD
-                    ELSE com.mediamesh.ingestion.messaging.persistence.OutboxStatus.PENDING
+                    WHEN o.attempts + 1 >= :maxAttempts THEN :deadStatus
+                    ELSE :pendingStatus
                 END
             WHERE o.eventId = :eventId
-              AND o.status = com.mediamesh.ingestion.messaging.persistence.OutboxStatus.PENDING
+              AND o.status = PENDING
             """)
     int recordFailure(
             @Param("eventId") UUID eventId,
             @Param("lastError") String lastError,
             @Param("nextRetryAt") Instant nextRetryAt,
-            @Param("maxAttempts") int maxAttempts);
+            @Param("maxAttempts") int maxAttempts,
+            @Param("deadStatus") OutboxStatus deadStatus,
+            @Param("pendingStatus") OutboxStatus pendingStatus);
+
+    default int recordFailure(UUID eventId, String lastError, Instant nextRetryAt, int maxAttempts) {
+        return recordFailure(
+                eventId, lastError, nextRetryAt, maxAttempts, OutboxStatus.DEAD, OutboxStatus.PENDING);
+    }
 }

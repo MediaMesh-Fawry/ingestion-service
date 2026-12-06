@@ -16,24 +16,13 @@ public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEn
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             DELETE FROM StorageCleanupEntity c
-            WHERE c.kind = com.mediamesh.ingestion.storage.persistence.CleanupKind.ABORT_MP
+            WHERE c.kind = ABORT_MP
               AND c.bucket = :bucket
               AND c.objectKey = :objectKey
               AND c.providerUploadId IS NULL
             """)
     int deletePlaceholderAbort(
             @Param("bucket") String bucket, @Param("objectKey") String objectKey);
-
-    @Query(
-            value = """
-                    SELECT * FROM storage_cleanup
-                    WHERE run_after <= :now
-                    ORDER BY run_after ASC
-                    LIMIT :limit
-                    FOR UPDATE SKIP LOCKED
-                    """,
-            nativeQuery = true)
-    List<StorageCleanupEntity> claimDueTasks(@Param("now") Instant now, @Param("limit") int limit);
 
     @Query(
             value = """

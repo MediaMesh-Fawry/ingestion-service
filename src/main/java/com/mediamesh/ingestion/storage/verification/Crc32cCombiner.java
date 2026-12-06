@@ -5,7 +5,6 @@ import com.mediamesh.ingestion.common.exception.ErrorCode;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.List;
-import java.util.zip.CRC32C;
 
 /**
  * Utility for validating Base64-encoded CRC32C digests and mathematically combining
@@ -42,15 +41,6 @@ public final class Crc32cCombiner {
     }
 
     /**
-     * Computes Base64-encoded CRC32C for an in-memory byte array.
-     */
-    public static String computeBase64(byte[] data) {
-        CRC32C crc = new CRC32C();
-        crc.update(data, 0, data.length);
-        return encodeInt((int) crc.getValue());
-    }
-
-    /**
      * Combines ordered part (CRC32C, length) pairs into the exact full-object Base64 CRC32C.
      */
     public static String combineBase64(List<PartChecksum> parts) {
@@ -69,7 +59,7 @@ public final class Crc32cCombiner {
     /**
      * Combines two CRC32C values: {@code crc(A || B) = combine(crc(A), crc(B), len(B))}.
      */
-    public static int combine(int crc1, int crc2, long len2) {
+    private static int combine(int crc1, int crc2, long len2) {
         if (len2 <= 0) {
             return crc1;
         }

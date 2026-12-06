@@ -32,11 +32,11 @@ class Crc32cCombinerTest {
         System.arraycopy(part2, 0, combinedBytes, part1.length, part2.length);
         System.arraycopy(part3, 0, combinedBytes, part1.length + part2.length, part3.length);
 
-        String expectedFull = Crc32cCombiner.computeBase64(combinedBytes);
+        String expectedFull = Crc32cTestHelper.computeBase64(combinedBytes);
         String combinedFromParts = Crc32cCombiner.combineBase64(List.of(
-                new PartChecksum(Crc32cCombiner.computeBase64(part1), part1.length),
-                new PartChecksum(Crc32cCombiner.computeBase64(part2), part2.length),
-                new PartChecksum(Crc32cCombiner.computeBase64(part3), part3.length)));
+                new PartChecksum(Crc32cTestHelper.computeBase64(part1), part1.length),
+                new PartChecksum(Crc32cTestHelper.computeBase64(part2), part2.length),
+                new PartChecksum(Crc32cTestHelper.computeBase64(part3), part3.length)));
 
         assertThat(combinedFromParts).isEqualTo(expectedFull);
     }
@@ -46,8 +46,8 @@ class Crc32cCombinerTest {
         byte[] part1 = "first-part-payload-12345".getBytes(StandardCharsets.UTF_8);
         byte[] part2 = "second-part-payload-67890".getBytes(StandardCharsets.UTF_8);
 
-        String crc1 = Crc32cCombiner.computeBase64(part1);
-        String crc2 = Crc32cCombiner.computeBase64(part2);
+        String crc1 = Crc32cTestHelper.computeBase64(part1);
+        String crc2 = Crc32cTestHelper.computeBase64(part2);
 
         String normal = Crc32cCombiner.combineBase64(List.of(
                 new PartChecksum(crc1, part1.length),

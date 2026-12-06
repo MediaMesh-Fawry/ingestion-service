@@ -3,12 +3,9 @@ package com.mediamesh.ingestion.features.cleanup;
 import com.mediamesh.ingestion.common.config.CleanupProperties;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
-import com.mediamesh.ingestion.messaging.EventPublisher;
-import com.mediamesh.ingestion.messaging.EventPublisher.MediaUploadedEvent;
+import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
+import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService.CommitOutcome;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
-import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
-import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
-import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
@@ -45,12 +42,9 @@ public class CleanupWorker {
 
     private final StorageCleanupRepository storageCleanupRepository;
     private final StorageObjectRepository storageObjectRepository;
-    private final DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
-    private final DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
-    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
+    private final UploadLifecycleService uploadLifecycleService;
     private final ObjectStorageProvider objectStorageProvider;
     private final ObjectIntegrityVerifier objectIntegrityVerifier;
-    private final EventPublisher eventPublisher;
     private final TransactionTemplate transactionTemplate;
     private final CleanupProperties properties;
 
@@ -63,8 +57,7 @@ public class CleanupWorker {
 
     /**
      * Claims due {@code storage_cleanup} rows with a lease, executes S3 cleanup
-     * outside DB transactions,
-     * and deletes succeeded rows or reschedules failures with exponential backoff.
+     * outside DB transactions, and deletes succeeded rows or reschedules failures with exponential backoff.
      */
     public int drainCleanupQueue() {
         Instant now = Instant.now();
@@ -107,8 +100,7 @@ public class CleanupWorker {
     }
 
     /**
-     * Transitions expired {@code PENDING} uploads to {@code EXPIRED} and enqueues
-     * {@code ABORT_MP}.
+     * Transitions expired {@code PENDING} uploads to {@code EXPIRED} and enqueues {@code ABORT_MP}.
      */
     public int expireStaleUploads() {
         Instant now = Instant.now();
@@ -117,25 +109,12 @@ public class CleanupWorker {
 
         int expiredCount = 0;
         for (StorageObjectEntity entity : expiredRows) {
-            boolean updated = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-                int count = storageObjectRepository.transitionStatus(
-                        entity.getUploadId(),
-                        List.of(StorageObjectStatus.PENDING),
-                        StorageObjectStatus.EXPIRED,
-                        now);
-                if (count == 1) {
-                    storageCleanupRepository.save(StorageCleanupEntity.builder()
-                            .kind(CleanupKind.ABORT_MP)
-                            .bucket(entity.getBucket())
-                            .objectKey(entity.getObjectKey())
-                            .providerUploadId(entity.getProviderUploadId())
-                            .attempts(0)
-                            .runAfter(now)
-                            .build());
-                    return true;
-                }
-                return false;
-            }));
+            boolean updated = uploadLifecycleService.transitionWithCleanup(
+                    entity,
+                    List.of(StorageObjectStatus.PENDING),
+                    StorageObjectStatus.EXPIRED,
+                    CleanupKind.ABORT_MP,
+                    now);
             if (updated) {
                 expiredCount++;
                 log.info("Expired stale uploadId={} mediaId={}", entity.getUploadId(), entity.getMediaId());
@@ -145,8 +124,7 @@ public class CleanupWorker {
     }
 
     /**
-     * Reconciles {@code COMMITTING} rows that exceeded {@code stuckCommitAfter}
-     * against S3 {@code headObject}.
+     * Reconciles {@code COMMITTING} rows that exceeded {@code stuckCommitAfter} against S3 {@code headObject}.
      */
     public int recoverStuckCommits() {
         Instant now = Instant.now();
@@ -180,60 +158,12 @@ public class CleanupWorker {
             }
 
             if (verified != null) {
-                VerifiedObject finalVerified = verified;
-                Instant actionAt = Instant.now();
-                String correlationId = UUID.randomUUID().toString();
-                RecoveryOutcome outcome = transactionTemplate.execute(status -> {
-                    if (deletedMediaTombstoneRepository.existsById(entity.getMediaId())
-                            || deletedLibraryTombstoneRepository.existsById(entity.getLibraryId())
-                            || deletedGroupTombstoneRepository.existsById(entity.getGroupId())) {
-                        int failed = storageObjectRepository.transitionStatus(
-                                entity.getUploadId(),
-                                List.of(StorageObjectStatus.COMMITTING),
-                                StorageObjectStatus.FAILED,
-                                actionAt);
-                        if (failed == 1) {
-                            storageCleanupRepository.save(StorageCleanupEntity.builder()
-                                    .kind(CleanupKind.DELETE_OBJECT)
-                                    .bucket(entity.getBucket())
-                                    .objectKey(entity.getObjectKey())
-                                    .attempts(0)
-                                    .runAfter(actionAt)
-                                    .build());
-                            return RecoveryOutcome.TOMBSTONED;
-                        }
-                        return RecoveryOutcome.NOOP;
-                    }
-                    int updated = storageObjectRepository.markCommittedWithActualSize(
-                            entity.getUploadId(),
-                            finalVerified.sizeBytes(),
-                            finalVerified.etag(),
-                            finalVerified.checksum(),
-                            finalVerified.checksumAlgorithm(),
-                            finalVerified.checksumType(),
-                            actionAt);
-                    if (updated == 1) {
-                        eventPublisher.mediaUploaded(new MediaUploadedEvent(
-                                entity.getMediaId(),
-                                entity.getGroupId(),
-                                entity.getLibraryId(),
-                                entity.getUserId(),
-                                entity.getTitle(),
-                                entity.getFileName(),
-                                entity.getContentType(),
-                                finalVerified.sizeBytes(),
-                                entity.getBucket(),
-                                entity.getObjectKey(),
-                                finalVerified.etag(),
-                                correlationId));
-                        return RecoveryOutcome.COMMITTED;
-                    }
-                    return RecoveryOutcome.NOOP;
-                });
-                if (outcome == RecoveryOutcome.COMMITTED) {
+                CommitOutcome outcome = uploadLifecycleService.finalizeCommit(
+                        entity, verified, UUID.randomUUID().toString(), Instant.now());
+                if (outcome == CommitOutcome.COMMITTED) {
                     recovered++;
                     log.info("Recovered stuck commit uploadId={} -> COMMITTED", entity.getUploadId());
-                } else if (outcome == RecoveryOutcome.TOMBSTONED) {
+                } else if (outcome == CommitOutcome.TOMBSTONED) {
                     recovered++;
                     log.info(
                             "Recovered tombstoned stuck commit uploadId={} -> FAILED (cleanup=DELETE_OBJECT)",
@@ -241,26 +171,12 @@ public class CleanupWorker {
                 }
             } else {
                 CleanupKind kind = metadata.isPresent() ? CleanupKind.DELETE_OBJECT : CleanupKind.ABORT_MP;
-                String providerUploadId = metadata.isPresent() ? null : entity.getProviderUploadId();
-                boolean failed = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-                    int count = storageObjectRepository.transitionStatus(
-                            entity.getUploadId(),
-                            List.of(StorageObjectStatus.COMMITTING),
-                            StorageObjectStatus.FAILED,
-                            Instant.now());
-                    if (count == 1) {
-                        storageCleanupRepository.save(StorageCleanupEntity.builder()
-                                .kind(kind)
-                                .bucket(entity.getBucket())
-                                .objectKey(entity.getObjectKey())
-                                .providerUploadId(providerUploadId)
-                                .attempts(0)
-                                .runAfter(Instant.now())
-                                .build());
-                        return true;
-                    }
-                    return false;
-                }));
+                boolean failed = uploadLifecycleService.transitionWithCleanup(
+                        entity,
+                        List.of(StorageObjectStatus.COMMITTING),
+                        StorageObjectStatus.FAILED,
+                        kind,
+                        Instant.now());
                 if (failed) {
                     recovered++;
                     log.warn(
@@ -296,11 +212,5 @@ public class CleanupWorker {
         long multiplier = 1L << Math.min(attempts - 1, 10);
         Duration candidate = BASE_BACKOFF.multipliedBy(multiplier);
         return candidate.compareTo(properties.maxBackoff()) > 0 ? properties.maxBackoff() : candidate;
-    }
-
-    private enum RecoveryOutcome {
-        COMMITTED,
-        TOMBSTONED,
-        NOOP
     }
 }

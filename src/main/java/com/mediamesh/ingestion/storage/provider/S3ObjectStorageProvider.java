@@ -208,7 +208,7 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
     }
 
     @Override
-    public CompleteMultipartResult completeMultipart(
+    public void completeMultipart(
             String bucket,
             String objectKey,
             String providerUploadId,
@@ -244,8 +244,7 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
                         .checksumCRC32C(expectedFullObjectCrc32c);
             }
 
-            var response = s3Client.completeMultipartUpload(reqBuilder.build());
-            return new CompleteMultipartResult(stripQuotes(response.eTag()), response.checksumCRC32C());
+            s3Client.completeMultipartUpload(reqBuilder.build());
         } catch (S3Exception ex) {
             if (isChecksumFailure(ex)) {
                 log.warn(
