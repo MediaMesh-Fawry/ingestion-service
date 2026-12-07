@@ -16,6 +16,12 @@ tasks:
     cmds:
       - "{{.MVNW}} test -B"
 
+  unit:
+    desc: Run unit tests only (excludes integration and Testcontainers tests)
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - '{{.MVNW}} test "-Dtest=!*IntegrationTest,!*IT,!IngestionServiceApplicationTests,!StoragePersistenceTest" -B'
+
   lint:
     desc: Run Maven verification checks
     dir: "{{.ROOT_DIR}}"
