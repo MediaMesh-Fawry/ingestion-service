@@ -13,4 +13,9 @@ public class AllowAllAccessChecker implements AccessChecker {
     public boolean canUpload(UUID userId, UUID groupId, UUID libraryId) {
         return true;
     }
+
+    @Override
+    public boolean isActiveGroupMember(UUID userId, UUID groupId) {
+        return true;
+    }
 }

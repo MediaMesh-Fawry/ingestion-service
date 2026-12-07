@@ -1,5 +1,6 @@
 package com.mediamesh.ingestion.features.uploads;
 
+import com.mediamesh.ingestion.features.uploads.presign.PresignedPartDto;
 import com.mediamesh.ingestion.storage.verification.Crc32cTestHelper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,7 +23,6 @@ import com.mediamesh.ingestion.features.uploads.presign.PresignPartsHandler;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.PartPresignSpec;
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsResponse;
-import com.mediamesh.ingestion.features.uploads.presign.PresignedPartDto;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;

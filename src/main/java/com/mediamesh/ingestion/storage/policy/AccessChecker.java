@@ -8,4 +8,6 @@ import java.util.UUID;
 public interface AccessChecker {
 
     boolean canUpload(UUID userId, UUID groupId, UUID libraryId);
+
+    boolean isActiveGroupMember(UUID userId, UUID groupId);
 }

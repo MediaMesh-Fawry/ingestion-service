@@ -16,5 +16,6 @@ class AllowAllAccessCheckerTest {
         UUID libraryId = UUID.randomUUID();
 
         assertThat(checker.canUpload(userId, groupId, libraryId)).isTrue();
+        assertThat(checker.isActiveGroupMember(userId, groupId)).isTrue();
     }
 }

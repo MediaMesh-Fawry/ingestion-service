@@ -383,6 +383,97 @@ class UploadApiIntegrationTest {
         assertThat(matchingEvents.getFirst().getPayload().get("etag").asString()).isEqualTo(expectedEtag);
     }
 
+    @Test
+    void uploadStatusReflectsUploadedAndMissingPartsAndTerminalStates() throws Exception {
+        String userId = UUID.randomUUID().toString();
+        String otherUserId = UUID.randomUUID().toString();
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", UUID.randomUUID()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", UUID.randomUUID())
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        String initBody = """
+                {
+                  "groupId": "%s",
+                  "libraryId": "%s",
+                  "fileName": "resumable.mp4",
+                  "contentType": "video/mp4",
+                  "fileSizeBytes": %d
+                }
+                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 12L * MIB);
+
+        MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(initBody))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String uploadId = objectMapper.readTree(initResult.getResponse().getContentAsString())
+                .get("uploadId")
+                .asString();
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, otherUserId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.uploadId").value(uploadId))
+                .andExpect(jsonPath("$.status").value("UPLOADING"))
+                .andExpect(jsonPath("$.totalParts").value(2))
+                .andExpect(jsonPath("$.uploadedParts").isEmpty())
+                .andExpect(jsonPath("$.missingPartNumbers[0]").value(1))
+                .andExpect(jsonPath("$.missingPartNumbers[1]").value(2));
+
+        byte[] part1Bytes = mp4Bytes(8 * MIB, (byte) 0x11);
+        byte[] part2Bytes = filledBytes(4 * MIB, (byte) 0x22);
+        String crc1 = Crc32cTestHelper.computeBase64(part1Bytes);
+        String crc2 = Crc32cTestHelper.computeBase64(part2Bytes);
+        String fullCrc32c = Crc32cCombiner.combineBase64(List.of(
+                new PartChecksum(crc1, part1Bytes.length),
+                new PartChecksum(crc2, part2Bytes.length)));
+
+        putPresigned(presignPart(userId, uploadId, 1, crc1), part1Bytes);
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.status").value("UPLOADING"))
+                .andExpect(jsonPath("$.uploadedParts.length()").value(1))
+                .andExpect(jsonPath("$.uploadedParts[0].partNumber").value(1))
+                .andExpect(jsonPath("$.uploadedParts[0].size").value(8L * MIB))
+                .andExpect(jsonPath("$.missingPartNumbers.length()").value(1))
+                .andExpect(jsonPath("$.missingPartNumbers[0]").value(2));
+
+        putPresigned(presignPart(userId, uploadId, 2, crc2), part2Bytes);
+
+        mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"expectedChecksum":"%s"}
+                        """.formatted(fullCrc32c)))
+                .andExpect(status().isAccepted());
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.status").value("PROCESSING"))
+                .andExpect(jsonPath("$.uploadedParts").isEmpty())
+                .andExpect(jsonPath("$.missingPartNumbers").isEmpty());
+    }
+
     private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/uploads/{uploadId}/parts/presign", uploadId)
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
