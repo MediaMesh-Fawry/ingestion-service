@@ -33,7 +33,8 @@ public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEn
                     SET run_after = :leaseUntil
                     WHERE id IN (
                         SELECT id FROM storage_cleanup
-                        WHERE run_after <= :now
+                        WHERE status = 'PENDING'
+                          AND run_after <= :now
                         ORDER BY run_after ASC
                         LIMIT :limit
                         FOR UPDATE SKIP LOCKED
@@ -50,12 +51,42 @@ public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEn
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageCleanupEntity c
-            SET c.attempts = :attempts,
-                c.runAfter = :nextRunAfter
+            SET c.cursor = :cursor,
+                c.runAfter = :leaseUntil,
+                c.attempts = 0,
+                c.lastError = null
             WHERE c.id = :id
+              AND c.status = PENDING
             """)
-    int rescheduleWithBackoff(
+    int checkpointCursorAndExtendLease(
             @Param("id") Long id,
-            @Param("attempts") int attempts,
-            @Param("nextRunAfter") Instant nextRunAfter);
+            @Param("cursor") String cursor,
+            @Param("leaseUntil") Instant leaseUntil);
+
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE StorageCleanupEntity c
+            SET c.attempts = c.attempts + 1,
+                c.lastError = :lastError,
+                c.runAfter = :nextRunAfter,
+                c.status = CASE
+                    WHEN c.attempts + 1 >= :maxAttempts THEN :deadStatus
+                    ELSE :pendingStatus
+                END
+            WHERE c.id = :id
+              AND c.status = PENDING
+            """)
+    int recordFailure(
+            @Param("id") Long id,
+            @Param("lastError") String lastError,
+            @Param("nextRunAfter") Instant nextRunAfter,
+            @Param("maxAttempts") int maxAttempts,
+            @Param("deadStatus") CleanupStatus deadStatus,
+            @Param("pendingStatus") CleanupStatus pendingStatus);
+
+    default int recordFailure(Long id, String lastError, Instant nextRunAfter, int maxAttempts) {
+        return recordFailure(
+                id, lastError, nextRunAfter, maxAttempts, CleanupStatus.DEAD, CleanupStatus.PENDING);
+    }
 }

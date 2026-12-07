@@ -26,15 +26,18 @@ import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.ListPartsRequest;
 import software.amazon.awssdk.services.s3.model.MultipartUpload;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
+import software.amazon.awssdk.services.s3.model.S3Error;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
@@ -381,17 +384,35 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
         }
     }
 
+    private static final int MAX_DELETE_BATCH_KEYS = 1000;
+
     @Override
     public void deletePrefix(String bucket, String prefix) {
+        String continuationToken = null;
+        while (true) {
+            DeletePrefixBatchResult batch = deletePrefixBatch(bucket, prefix, continuationToken, MAX_DELETE_BATCH_KEYS);
+            if (!batch.truncated()) {
+                return;
+            }
+            continuationToken = batch.nextContinuationToken();
+        }
+    }
+
+    @Override
+    public DeletePrefixBatchResult deletePrefixBatch(
+            String bucket, String prefix, String continuationToken, int maxKeys) {
+        int effectiveMaxKeys = Math.clamp(maxKeys, 1, MAX_DELETE_BATCH_KEYS);
         try {
-            var listRequest = ListObjectsV2Request.builder()
+            var listBuilder = ListObjectsV2Request.builder()
                     .bucket(bucket)
                     .prefix(prefix)
-                    .build();
-            for (var page : s3Client.listObjectsV2Paginator(listRequest)) {
-                if (page.contents().isEmpty()) {
-                    continue;
-                }
+                    .maxKeys(effectiveMaxKeys);
+            if (continuationToken != null && !continuationToken.isBlank()) {
+                listBuilder.continuationToken(continuationToken);
+            }
+            ListObjectsV2Response page = s3Client.listObjectsV2(listBuilder.build());
+            int deletedCount = 0;
+            if (!page.contents().isEmpty()) {
                 List<ObjectIdentifier> toDelete = page.contents().stream()
                         .map(obj -> ObjectIdentifier.builder().key(obj.key()).build())
                         .toList();
@@ -399,10 +420,29 @@ public class S3ObjectStorageProvider implements ObjectStorageProvider {
                         .bucket(bucket)
                         .delete(Delete.builder().objects(toDelete).quiet(true).build())
                         .build();
-                s3Client.deleteObjects(deleteRequest);
+                DeleteObjectsResponse deleteResponse = s3Client.deleteObjects(deleteRequest);
+                if (deleteResponse.hasErrors() && !deleteResponse.errors().isEmpty()) {
+                    S3Error firstError = deleteResponse.errors().getFirst();
+                    log.error(
+                            "DeleteObjects returned {} error(s) for bucket={} prefix={} firstKey={} code={} message={}",
+                            deleteResponse.errors().size(),
+                            bucket,
+                            prefix,
+                            firstError.key(),
+                            firstError.code(),
+                            firstError.message());
+                    throw ApiException.storageUnavailable(
+                            "Object storage failed to delete " + deleteResponse.errors().size()
+                                    + " object(s) under prefix",
+                            null);
+                }
+                deletedCount = toDelete.size();
             }
+            boolean truncated = Boolean.TRUE.equals(page.isTruncated());
+            String nextToken = truncated ? page.nextContinuationToken() : null;
+            return new DeletePrefixBatchResult(deletedCount, nextToken, truncated);
         } catch (SdkException ex) {
-            log.error("Failed to delete prefix bucket={} prefix={}", bucket, prefix, ex);
+            log.error("Failed to delete prefix batch bucket={} prefix={}", bucket, prefix, ex);
             throw ApiException.storageUnavailable("Object storage is temporarily unavailable", ex);
         }
     }

@@ -12,6 +12,7 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
+import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.DeletePrefixBatchResult;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier.VerifiedObject;
@@ -38,6 +39,8 @@ import org.springframework.stereotype.Component;
 public class CleanupWorker {
 
     private static final Duration BASE_BACKOFF = Duration.ofSeconds(30);
+    private static final int DELETE_PREFIX_BATCH_SIZE = 1000;
+    private static final int MAX_ERROR_LENGTH = 1000;
 
     private final StorageCleanupRepository storageCleanupRepository;
     private final StorageObjectRepository storageObjectRepository;
@@ -70,25 +73,40 @@ public class CleanupWorker {
 
         int succeeded = 0;
         for (StorageCleanupEntity task : claimed) {
+            int[] attemptsHolder = { task.getAttempts() };
             try {
-                executeCleanupTask(task);
+                executeCleanupTask(task, attemptsHolder);
                 storageCleanupRepository.deleteById(task.getId());
                 succeeded++;
             } catch (RuntimeException ex) {
-                int nextAttempts = task.getAttempts() + 1;
+                int nextAttempts = attemptsHolder[0] + 1;
+                int maxAttempts = Math.max(1, properties.maxAttempts());
+                String lastError = formatError(ex);
                 Duration backoff = computeBackoff(nextAttempts);
                 Instant nextRunAfter = Instant.now().plus(backoff);
-                log.warn(
-                        "Cleanup task id={} kind={} bucket={} key={} failed (attempt={}), rescheduling for {}",
-                        task.getId(),
-                        task.getKind(),
-                        task.getBucket(),
-                        task.getObjectKey(),
-                        nextAttempts,
-                        nextRunAfter,
-                        ex);
-                storageCleanupRepository.rescheduleWithBackoff(
-                        task.getId(), nextAttempts, nextRunAfter);
+                storageCleanupRepository.recordFailure(task.getId(), lastError, nextRunAfter, maxAttempts);
+                if (nextAttempts >= maxAttempts) {
+                    log.error(
+                            "Cleanup task id={} kind={} bucket={} key={} exhausted maxAttempts={} -> DEAD (lastError={})",
+                            task.getId(),
+                            task.getKind(),
+                            task.getBucket(),
+                            task.getObjectKey(),
+                            maxAttempts,
+                            lastError,
+                            ex);
+                } else {
+                    log.warn(
+                            "Cleanup task id={} kind={} bucket={} key={} failed (attempt={}/{}), rescheduling for {}",
+                            task.getId(),
+                            task.getKind(),
+                            task.getBucket(),
+                            task.getObjectKey(),
+                            nextAttempts,
+                            maxAttempts,
+                            nextRunAfter,
+                            ex);
+                }
             }
         }
         return succeeded;
@@ -163,6 +181,11 @@ public class CleanupWorker {
                     log.info(
                             "Recovered tombstoned stuck commit uploadId={} -> FAILED (cleanup=DELETE_OBJECT)",
                             entity.getUploadId());
+                } else if (outcome == CommitOutcome.QUOTA_EXCEEDED) {
+                    recovered++;
+                    log.warn(
+                            "Stuck commit uploadId={} exceeded group quota -> FAILED (cleanup=DELETE_OBJECT)",
+                            entity.getUploadId());
                 }
             } else {
                 CleanupKind kind = metadata.isPresent() ? CleanupKind.DELETE_OBJECT : CleanupKind.ABORT_MP;
@@ -184,7 +207,7 @@ public class CleanupWorker {
         return recovered;
     }
 
-    private void executeCleanupTask(StorageCleanupEntity task) {
+    private void executeCleanupTask(StorageCleanupEntity task, int[] attemptsHolder) {
         switch (task.getKind()) {
             case ABORT_MP -> {
                 if (task.getProviderUploadId() != null && !task.getProviderUploadId().isBlank()) {
@@ -199,8 +222,30 @@ public class CleanupWorker {
                 }
             }
             case DELETE_OBJECT -> objectStorageProvider.deleteObject(task.getBucket(), task.getObjectKey());
-            case DELETE_PREFIX -> objectStorageProvider.deletePrefix(task.getBucket(), task.getObjectKey());
+            case DELETE_PREFIX -> executeDeletePrefix(task, attemptsHolder);
         }
+    }
+
+    private void executeDeletePrefix(StorageCleanupEntity task, int[] attemptsHolder) {
+        String cursor = task.getCursor();
+        while (true) {
+            DeletePrefixBatchResult batch = objectStorageProvider.deletePrefixBatch(
+                    task.getBucket(), task.getObjectKey(), cursor, DELETE_PREFIX_BATCH_SIZE);
+            if (!batch.truncated()) {
+                return;
+            }
+            cursor = batch.nextContinuationToken();
+            Instant extendedLease = Instant.now().plus(properties.leaseDuration());
+            storageCleanupRepository.checkpointCursorAndExtendLease(task.getId(), cursor, extendedLease);
+            attemptsHolder[0] = 0;
+        }
+    }
+
+    private static String formatError(Throwable ex) {
+        String raw = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getClass().getSimpleName() + ": " + ex.getMessage()
+                : ex.getClass().getName();
+        return raw.length() <= MAX_ERROR_LENGTH ? raw : raw.substring(0, MAX_ERROR_LENGTH);
     }
 
     private Duration computeBackoff(int attempts) {

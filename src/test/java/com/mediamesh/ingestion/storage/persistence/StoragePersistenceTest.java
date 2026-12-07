@@ -189,11 +189,13 @@ class StoragePersistenceTest {
 
         Instant nextRun = Instant.now().plus(10, ChronoUnit.MINUTES);
         int rescheduled = transactionTemplate.execute(
-                status -> storageCleanupRepository.rescheduleWithBackoff(withUploadId.getId(), 1, nextRun));
+                status -> storageCleanupRepository.recordFailure(withUploadId.getId(), "boom", nextRun, 10));
         assertThat(rescheduled).isEqualTo(1);
 
         StorageCleanupEntity reloaded = storageCleanupRepository.findById(withUploadId.getId()).orElseThrow();
         assertThat(reloaded.getAttempts()).isEqualTo(1);
+        assertThat(reloaded.getStatus()).isEqualTo(CleanupStatus.PENDING);
+        assertThat(reloaded.getLastError()).isEqualTo("boom");
         assertThat(reloaded.getRunAfter()).isAfter(Instant.now().plus(5, ChronoUnit.MINUTES));
     }
 

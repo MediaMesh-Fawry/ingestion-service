@@ -86,6 +86,16 @@ public interface ObjectStorageProvider {
      */
     void deletePrefix(String bucket, String prefix);
 
+    /**
+     * Lists and deletes at most {@code maxKeys} (up to 1,000) objects under {@code prefix}
+     * starting from {@code continuationToken}.
+     */
+    DeletePrefixBatchResult deletePrefixBatch(
+            String bucket, String prefix, String continuationToken, int maxKeys);
+
+    /** Result of a single paged {@code ListObjectsV2} + {@code DeleteObjects} batch. */
+    record DeletePrefixBatchResult(int deletedCount, String nextContinuationToken, boolean truncated) {}
+
     /** Presigned part upload URL, required signed headers, and its expiration timestamp. */
     record PresignedPartUrl(String url, Map<String, String> headers, Instant expiresAt) {}
 

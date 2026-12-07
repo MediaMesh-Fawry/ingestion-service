@@ -75,6 +75,7 @@ storage:
     lease-duration: ${STORAGE_CLEANUP_LEASE_DURATION:2m}
     stuck-commit-after: ${STORAGE_CLEANUP_STUCK_COMMIT_AFTER:5m}
     max-backoff: ${STORAGE_CLEANUP_MAX_BACKOFF:1h}
+    max-attempts: ${STORAGE_CLEANUP_MAX_ATTEMPTS:10}
   idempotency:
     ttl: ${STORAGE_IDEMPOTENCY_TTL:24h}
     lock-ttl: ${STORAGE_IDEMPOTENCY_LOCK_TTL:60s}

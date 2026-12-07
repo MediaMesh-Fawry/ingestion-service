@@ -27,13 +27,19 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadResponse;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.ListPartsRequest;
 import software.amazon.awssdk.services.s3.model.ListPartsResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.Part;
+import software.amazon.awssdk.services.s3.model.S3Error;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.paginators.ListPartsIterable;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedUploadPartRequest;
@@ -221,6 +227,54 @@ class S3ObjectStorageProviderTest {
                         "upload-1",
                         List.of(new CompletedPartSpec(1, "etag1", "crc1")),
                         "expectedCrc"))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.STORAGE_UNAVAILABLE);
+    }
+
+    @Test
+    void deletePrefixBatch_forwardsContinuationTokenAndReturnsNextToken() {
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                .thenReturn(ListObjectsV2Response.builder()
+                        .contents(
+                                S3Object.builder().key("processed/g/m/seg1.ts").build(),
+                                S3Object.builder().key("processed/g/m/seg2.ts").build())
+                        .isTruncated(true)
+                        .nextContinuationToken("token-2")
+                        .build());
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class)))
+                .thenReturn(DeleteObjectsResponse.builder().build());
+
+        var result = provider.deletePrefixBatch("mediamesh-processed", "processed/g/m/", "token-1", 1000);
+
+        assertThat(result.deletedCount()).isEqualTo(2);
+        assertThat(result.nextContinuationToken()).isEqualTo("token-2");
+        assertThat(result.truncated()).isTrue();
+
+        ArgumentCaptor<ListObjectsV2Request> listCaptor = ArgumentCaptor.forClass(ListObjectsV2Request.class);
+        org.mockito.Mockito.verify(s3Client).listObjectsV2(listCaptor.capture());
+        assertThat(listCaptor.getValue().continuationToken()).isEqualTo("token-1");
+        assertThat(listCaptor.getValue().maxKeys()).isEqualTo(1000);
+    }
+
+    @Test
+    void deletePrefixBatch_throwsStorageUnavailableWhenDeleteObjectsReportsErrors() {
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                .thenReturn(ListObjectsV2Response.builder()
+                        .contents(S3Object.builder().key("processed/g/m/seg1.ts").build())
+                        .isTruncated(true)
+                        .nextContinuationToken("token-2")
+                        .build());
+        when(s3Client.deleteObjects(any(DeleteObjectsRequest.class)))
+                .thenReturn(DeleteObjectsResponse.builder()
+                        .errors(S3Error.builder()
+                                .key("processed/g/m/seg1.ts")
+                                .code("AccessDenied")
+                                .message("Denied")
+                                .build())
+                        .build());
+
+        assertThatThrownBy(() -> provider.deletePrefixBatch("mediamesh-processed", "processed/g/m/", null, 1000))
                 .isInstanceOf(ApiException.class)
                 .extracting(ex -> ((ApiException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.STORAGE_UNAVAILABLE);

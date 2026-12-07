@@ -47,11 +47,25 @@ public class StorageCleanupEntity {
     @Column(name = "attempts", nullable = false)
     private int attempts;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 12)
+    private CleanupStatus status = CleanupStatus.PENDING;
+
+    @Column(name = "last_error")
+    private String lastError;
+
+    @Column(name = "cursor")
+    private String cursor;
+
     @Column(name = "run_after", nullable = false)
     private Instant runAfter;
 
     @PrePersist
     void onCreate() {
+        if (status == null) {
+            status = CleanupStatus.PENDING;
+        }
         if (runAfter == null) {
             runAfter = Instant.now();
         }

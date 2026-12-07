@@ -15,6 +15,7 @@ import com.mediamesh.ingestion.features.uploads.presign.PresignPartsRequest.Part
 import com.mediamesh.ingestion.features.uploads.presign.PresignPartsResponse;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
+import com.mediamesh.ingestion.storage.persistence.CleanupStatus;
 import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
@@ -342,20 +343,44 @@ class CleanupWorkerIntegrationTest {
     }
 
     @Test
-    void failedCleanupTaskIncrementsAttemptsAndReschedulesWithBackoff() {
+    void failedCleanupTaskIncrementsAttemptsRecordsLastErrorAndMarksDeadAtMaxAttempts() {
         StorageCleanupEntity failingTask = storageCleanupRepository.save(StorageCleanupEntity.builder()
                 .kind(CleanupKind.DELETE_PREFIX)
                 .bucket("nonexistent-bucket-" + UUID.randomUUID())
                 .objectKey("raw/missing/")
-                .attempts(0)
+                .attempts(8)
                 .runAfter(Instant.now().minus(1, ChronoUnit.MINUTES))
                 .build());
 
         cleanupWorker.drainCleanupQueue();
 
-        StorageCleanupEntity reloaded = storageCleanupRepository.findById(failingTask.getId()).orElseThrow();
-        assertThat(reloaded.getAttempts()).isEqualTo(1);
-        assertThat(reloaded.getRunAfter()).isAfter(Instant.now().plusSeconds(10));
+        StorageCleanupEntity afterAttempt9 = storageCleanupRepository.findById(failingTask.getId()).orElseThrow();
+        assertThat(afterAttempt9.getAttempts()).isEqualTo(9);
+        assertThat(afterAttempt9.getStatus()).isEqualTo(CleanupStatus.PENDING);
+        assertThat(afterAttempt9.getLastError()).isNotBlank();
+        assertThat(afterAttempt9.getRunAfter()).isAfter(Instant.now().plusSeconds(10));
+
+        // Force run_after into the past to trigger the 10th (max) attempt
+        jdbcTemplate.update(
+                "UPDATE storage_cleanup SET run_after = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES)),
+                failingTask.getId());
+
+        cleanupWorker.drainCleanupQueue();
+
+        StorageCleanupEntity deadTask = storageCleanupRepository.findById(failingTask.getId()).orElseThrow();
+        assertThat(deadTask.getAttempts()).isEqualTo(10);
+        assertThat(deadTask.getStatus()).isEqualTo(CleanupStatus.DEAD);
+        assertThat(deadTask.getLastError()).isNotBlank();
+
+        // DEAD tasks are never claimed again even when run_after is in the past
+        jdbcTemplate.update(
+                "UPDATE storage_cleanup SET run_after = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES)),
+                failingTask.getId());
+        assertThat(storageCleanupRepository.claimDueTasksWithLease(
+                Instant.now(), Instant.now().plusSeconds(60), 50))
+                .noneMatch(t -> t.getId().equals(failingTask.getId()));
     }
 
     private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {

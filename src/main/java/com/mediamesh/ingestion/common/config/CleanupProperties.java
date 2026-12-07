@@ -15,4 +15,5 @@ public record CleanupProperties(
         @DefaultValue("50") int batchSize,
         @DefaultValue("2m") Duration leaseDuration,
         @DefaultValue("5m") Duration stuckCommitAfter,
-        @DefaultValue("1h") Duration maxBackoff) {}
+        @DefaultValue("1h") Duration maxBackoff,
+        @DefaultValue("10") int maxAttempts) {}
