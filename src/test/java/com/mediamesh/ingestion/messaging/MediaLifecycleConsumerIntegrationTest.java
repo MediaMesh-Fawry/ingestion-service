@@ -20,6 +20,8 @@ import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
+import com.mediamesh.ingestion.storage.quota.GroupStorageQuotaRepository;
+import com.mediamesh.ingestion.storage.quota.QuotaLedgerRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -66,12 +68,20 @@ class MediaLifecycleConsumerIntegrationTest {
     @Autowired
     private DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
 
+    @Autowired
+    private QuotaLedgerRepository quotaLedgerRepository;
+
+    @Autowired
+    private GroupStorageQuotaRepository groupStorageQuotaRepository;
+
     @MockitoSpyBean
     private ProcessedEventRepository processedEventRepository;
 
     @BeforeEach
     void setUp() {
         storageCleanupRepository.deleteAll();
+        quotaLedgerRepository.deleteAll();
+        groupStorageQuotaRepository.deleteAll();
         storageObjectRepository.deleteAll();
         deletedMediaTombstoneRepository.deleteAll();
         deletedLibraryTombstoneRepository.deleteAll();

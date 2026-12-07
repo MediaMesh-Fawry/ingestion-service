@@ -18,7 +18,7 @@ public enum ErrorCode {
     GONE(HttpStatus.GONE, "GONE", "Gone", "gone"),
     MAX_OBJECT_SIZE_EXCEEDED(HttpStatus.CONTENT_TOO_LARGE, "MAX_OBJECT_SIZE_EXCEEDED",
             "Max Object Size Exceeded", "max-object-size-exceeded"),
-    QUOTA_EXCEEDED(HttpStatus.INSUFFICIENT_STORAGE, "QUOTA_EXCEEDED",
+    QUOTA_EXCEEDED(HttpStatus.CONTENT_TOO_LARGE, "QUOTA_EXCEEDED",
             "Storage Quota Exceeded", "quota-exceeded"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "IDEMPOTENCY_KEY_REUSED",
             "Idempotency Key Reused", "idempotency-key-reused"),

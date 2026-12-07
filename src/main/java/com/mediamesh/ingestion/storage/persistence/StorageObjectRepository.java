@@ -1,5 +1,6 @@
 package com.mediamesh.ingestion.storage.persistence;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -20,6 +22,30 @@ import org.springframework.transaction.annotation.Transactional;
 public interface StorageObjectRepository extends JpaRepository<StorageObjectEntity, UUID> {
 
     Optional<StorageObjectEntity> findByMediaId(UUID mediaId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM StorageObjectEntity s WHERE s.mediaId = :mediaId")
+    Optional<StorageObjectEntity> findByMediaIdForUpdate(@Param("mediaId") UUID mediaId);
+
+    @Query("""
+            SELECT s.userId AS userId,
+                   COALESCE(SUM(s.actualSize), 0L) AS rawBytes,
+                   COALESCE(SUM(s.processedSizeBytes), 0L) AS processedBytes,
+                   COUNT(s) AS objectCount
+            FROM StorageObjectEntity s
+            WHERE s.groupId = :groupId
+              AND s.status = COMMITTED
+            GROUP BY s.userId
+            ORDER BY COALESCE(SUM(s.actualSize), 0L) DESC, s.userId ASC
+            """)
+    List<UploaderUsageProjection> aggregateCommittedUsageByUploader(@Param("groupId") UUID groupId);
+
+    public interface UploaderUsageProjection {
+        UUID getUserId();
+        long getRawBytes();
+        long getProcessedBytes();
+        long getObjectCount();
+    }
 
     List<StorageObjectEntity> findByLibraryId(UUID libraryId);
 

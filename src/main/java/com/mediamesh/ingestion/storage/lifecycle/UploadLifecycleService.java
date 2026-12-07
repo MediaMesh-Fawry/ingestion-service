@@ -97,8 +97,13 @@ public class UploadLifecycleService {
      */
     public void allocateSession(StorageObjectEntity entity, Instant cleanupRunAfter) {
         transactionTemplate.executeWithoutResult(status -> {
-            storageObjectRepository.save(entity);
-            quotaService.reserveForUpload(
+            quotaService.reserveAtomicQuota(
+                    entity.getGroupId(), entity.getDeclaredSize(), entity.getCreatedAt());
+            if (tombstoneChecker.isLibraryOrGroupDeleted(entity.getLibraryId(), entity.getGroupId())) {
+                throw ApiException.gone("Library or group has been deleted");
+            }
+            storageObjectRepository.saveAndFlush(entity);
+            quotaService.recordReserveLedger(
                     entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), entity.getCreatedAt());
             storageCleanupRepository.save(StorageCleanupEntity.placeholderAbort(
                     entity.getBucket(), entity.getObjectKey(), cleanupRunAfter));
@@ -126,15 +131,25 @@ public class UploadLifecycleService {
     /**
      * Transitions an {@code ALLOCATING} session to {@code PENDING} with its provider upload ID
      * and removes the placeholder abort cleanup task.
+     *
+     * @return {@code true} if the session transitioned to {@code PENDING}, {@code false} if it was
+     *         aborted or tombstoned concurrently
      */
-    public void markPending(UUID uploadId, String providerUploadId, String bucket, String objectKey) {
-        transactionTemplate.executeWithoutResult(status -> {
+    public boolean markPending(UUID uploadId, String providerUploadId, String bucket, String objectKey) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            StorageObjectEntity entity = storageObjectRepository.findById(uploadId).orElse(null);
+            if (entity == null
+                    || tombstoneChecker.isLibraryOrGroupDeleted(entity.getLibraryId(), entity.getGroupId())) {
+                return false;
+            }
             int updated = storageObjectRepository.markPendingWithProviderUploadId(
                     uploadId, providerUploadId);
             if (updated == 1) {
                 storageCleanupRepository.deletePlaceholderAbort(bucket, objectKey);
+                return true;
             }
-        });
+            return false;
+        }));
     }
 
     /**
@@ -248,12 +263,15 @@ public class UploadLifecycleService {
             if (updated != 1) {
                 return CommitOutcome.CONCURRENT_CONFLICT;
             }
-            quotaService.commitUpload(
+            if (!quotaService.tryCommitUpload(
                     entity.getGroupId(),
                     entity.getUploadId(),
                     entity.getDeclaredSize(),
                     verified.sizeBytes(),
-                    committedAt);
+                    committedAt)) {
+                status.setRollbackOnly();
+                return CommitOutcome.QUOTA_EXCEEDED;
+            }
             eventPublisher.mediaUploaded(new MediaUploadedEvent(
                     entity.getMediaId(),
                     entity.getGroupId(),
@@ -269,6 +287,15 @@ public class UploadLifecycleService {
                     correlationId));
             return CommitOutcome.COMMITTED;
         });
+        if (outcome == CommitOutcome.QUOTA_EXCEEDED) {
+            transitionWithCleanup(
+                    entity,
+                    List.of(StorageObjectStatus.COMMITTING),
+                    StorageObjectStatus.FAILED,
+                    CleanupKind.DELETE_OBJECT,
+                    committedAt);
+            return CommitOutcome.QUOTA_EXCEEDED;
+        }
         return outcome != null ? outcome : CommitOutcome.CONCURRENT_CONFLICT;
     }
 
@@ -281,6 +308,7 @@ public class UploadLifecycleService {
     public enum CommitOutcome {
         COMMITTED,
         CONCURRENT_CONFLICT,
-        TOMBSTONED
+        TOMBSTONED,
+        QUOTA_EXCEEDED
     }
 }

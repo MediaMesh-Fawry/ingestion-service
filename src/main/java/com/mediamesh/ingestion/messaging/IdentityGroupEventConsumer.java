@@ -16,8 +16,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Idempotent RabbitMQ consumer for {@code identity.group.events}, dispatching each
- * event type to its {@link IdentityGroupEventHandler} inside a single DB transaction.
+ * Idempotent RabbitMQ consumer for {@code identity.group.events}, dispatching
+ * each
+ * event type to its {@link IdentityGroupEventHandler} inside a single DB
+ * transaction.
  */
 @Slf4j
 @Component

@@ -185,6 +185,8 @@ class CompleteUploadHandlerTest {
         when(objectRepo.markCommittedWithActualSize(
                 uploadId, 8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"))
                 .thenReturn(1);
+        when(quotaService.tryCommitUpload(eq(entity.getGroupId()), eq(uploadId), eq(8 * MIB), eq(8 * MIB), any()))
+                .thenReturn(true);
 
         CompleteUploadResponse response = handler.handle(uploadId, userId, new CompleteUploadRequest(crc));
 
@@ -224,6 +226,8 @@ class CompleteUploadHandlerTest {
         when(objectRepo.markCommittedWithActualSize(
                 uploadId, 8 * MIB, "e1-1", null, null, null))
                 .thenReturn(1);
+        when(quotaService.tryCommitUpload(eq(entity.getGroupId()), eq(uploadId), eq(8 * MIB), eq(8 * MIB), any()))
+                .thenReturn(true);
 
         CompleteUploadResponse response = flagOffHandler.handle(
                 uploadId, userId, new CompleteUploadRequest(crc));
@@ -306,6 +310,41 @@ class CompleteUploadHandlerTest {
 
         verify(cleanupRepo).save(argThat(task -> task.getKind() == CleanupKind.ABORT_MP));
         verify(objectRepo, never()).claimForCommit(any(), any(), any());
+        verify(eventPublisher, never()).mediaUploaded(any());
+    }
+
+    @Test
+    void commitQuotaOverrunRejectsWith413MarksFailedEnqueuesDeleteAndReleasesReserved() {
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
+        StorageObjectEntity entity = sampleEntity(uploadId, userId, 0);
+
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(entity));
+        when(objectRepo.claimForCommit(eq(uploadId), eq(crc), any())).thenReturn(1);
+        when(storageProvider.listParts("mediamesh-raw", entity.getObjectKey(), "mp-1"))
+                .thenReturn(List.of(new UploadedPart(1, 8 * MIB, "e1", crc)));
+        when(integrityVerifier.verifyCommittedObject(entity, crc))
+                .thenReturn(new ObjectIntegrityVerifier.VerifiedObject(8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"));
+        when(objectRepo.markCommittedWithActualSize(
+                uploadId, 8 * MIB, "e1-1", crc, "CRC32C", "FULL_OBJECT"))
+                .thenReturn(1);
+        when(quotaService.tryCommitUpload(eq(entity.getGroupId()), eq(uploadId), eq(8 * MIB), eq(8 * MIB), any()))
+                .thenReturn(false);
+        when(objectRepo.transitionStatus(
+                uploadId, List.of(StorageObjectStatus.COMMITTING), StorageObjectStatus.FAILED))
+                .thenReturn(1);
+
+        assertThatThrownBy(() -> handler.handle(uploadId, userId, new CompleteUploadRequest(crc)))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> {
+                    ApiException ex = (ApiException) e;
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+                    assertThat(ex.getStatus().value()).isEqualTo(413);
+                });
+
+        verify(quotaService).releaseReserved(eq(entity.getGroupId()), eq(uploadId), eq(8 * MIB), any());
+        verify(cleanupRepo).save(argThat(task -> task.getKind() == CleanupKind.DELETE_OBJECT));
         verify(eventPublisher, never()).mediaUploaded(any());
     }
 

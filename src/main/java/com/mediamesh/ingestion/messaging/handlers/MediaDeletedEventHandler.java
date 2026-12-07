@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -27,13 +28,14 @@ public class MediaDeletedEventHandler implements MediaLifecycleEventHandler {
     }
 
     @Override
+    @Transactional
     public void handle(JsonNode payload) {
         UUID mediaId = EventPayloadReader.requireUuid(payload, "mediaId");
         UUID groupId = EventPayloadReader.requireUuid(payload, "groupId");
         Instant now = Instant.now();
 
         deletedMediaTombstoneRepository.insertIgnore(mediaId, groupId);
-        storageObjectRepository.findByMediaId(mediaId)
+        storageObjectRepository.findByMediaIdForUpdate(mediaId)
                 .ifPresent(entity -> mediaDeletionService.deleteMediaEntity(entity, now, true));
     }
 }

@@ -3,8 +3,7 @@ package com.mediamesh.ingestion.messaging.handlers;
 import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.messaging.EventPayloadReader;
 import com.mediamesh.ingestion.storage.PartGeometry;
-import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
-import com.mediamesh.ingestion.storage.persistence.DeletedMediaTombstoneRepository;
+import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.quota.QuotaService;
@@ -13,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -23,8 +23,7 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class TranscodingCompletedEventHandler implements MediaLifecycleEventHandler {
 
-    private final DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
-    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
+    private final TombstoneChecker tombstoneChecker;
     private final StorageObjectRepository storageObjectRepository;
     private final MediaDeletionService mediaDeletionService;
     private final QuotaService quotaService;
@@ -36,6 +35,7 @@ public class TranscodingCompletedEventHandler implements MediaLifecycleEventHand
     }
 
     @Override
+    @Transactional
     public void handle(JsonNode payload) {
         UUID mediaId = EventPayloadReader.requireUuid(payload, "mediaId");
         UUID groupId = EventPayloadReader.requireUuid(payload, "groupId");
@@ -53,17 +53,16 @@ public class TranscodingCompletedEventHandler implements MediaLifecycleEventHand
 
         Instant now = Instant.now();
 
-        if (deletedMediaTombstoneRepository.existsById(mediaId)
-                || deletedGroupTombstoneRepository.existsById(groupId)) {
-            mediaDeletionService.enqueueDeletePrefix(processedBucket, processedPrefix, now);
-            mediaDeletionService.enqueueDeletePrefix(
-                    processedBucket,
-                    PartGeometry.processedThumbnailsAttemptPrefix(groupId, mediaId, attempt),
-                    now);
+        if (tombstoneChecker.isMediaOrGroupDeleted(mediaId, groupId)) {
+            enqueueAttemptCleanup(processedBucket, processedPrefix, groupId, mediaId, attempt, now);
             return;
         }
 
-        Optional<StorageObjectEntity> existingOpt = storageObjectRepository.findByMediaId(mediaId);
+        Optional<StorageObjectEntity> existingOpt = storageObjectRepository.findByMediaIdForUpdate(mediaId);
+        if (tombstoneChecker.isMediaOrGroupDeleted(mediaId, groupId)) {
+            enqueueAttemptCleanup(processedBucket, processedPrefix, groupId, mediaId, attempt, now);
+            return;
+        }
         long previousProcessedBytes = existingOpt.map(StorageObjectEntity::getProcessedSizeBytes).orElse(0L);
         UUID uploadId = existingOpt.map(StorageObjectEntity::getUploadId).orElse(null);
 
@@ -77,18 +76,29 @@ public class TranscodingCompletedEventHandler implements MediaLifecycleEventHand
                     attempt,
                     totalOutputBytes - previousProcessedBytes,
                     now);
-            if (attempt > 1) {
-                for (int k = 1; k < attempt; k++) {
-                    mediaDeletionService.enqueueDeletePrefix(
-                            processedBucket,
-                            PartGeometry.processedHlsAttemptPrefix(groupId, mediaId, k),
-                            now);
-                    mediaDeletionService.enqueueDeletePrefix(
-                            processedBucket,
-                            PartGeometry.processedThumbnailsAttemptPrefix(groupId, mediaId, k),
-                            now);
-                }
+            for (int k = 1; k < attempt; k++) {
+                enqueueAttemptCleanup(
+                        processedBucket,
+                        PartGeometry.processedHlsAttemptPrefix(groupId, mediaId, k),
+                        groupId,
+                        mediaId,
+                        k,
+                        now);
             }
         }
+    }
+
+    private void enqueueAttemptCleanup(
+            String processedBucket,
+            String hlsPrefix,
+            UUID groupId,
+            UUID mediaId,
+            int attempt,
+            Instant now) {
+        mediaDeletionService.enqueueDeletePrefix(processedBucket, hlsPrefix, now);
+        mediaDeletionService.enqueueDeletePrefix(
+                processedBucket,
+                PartGeometry.processedThumbnailsAttemptPrefix(groupId, mediaId, attempt),
+                now);
     }
 }

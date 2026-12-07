@@ -42,37 +42,6 @@ public class GroupStorageQuotaEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    public boolean hasCapacityFor(long additionalBytes) {
-        return additionalBytes >= 0 && additionalBytes <= (quotaBytes - rawUsedBytes - reservedBytes);
-    }
-
-    public void reserve(long bytes, Instant now) {
-        this.reservedBytes += bytes;
-        this.updatedAt = now;
-    }
-
-    public void commit(long reservedToRelease, long actualRawBytes, Instant now) {
-        this.reservedBytes = Math.max(0L, this.reservedBytes - reservedToRelease);
-        this.rawUsedBytes += Math.max(0L, actualRawBytes);
-        this.updatedAt = now;
-    }
-
-    public void release(long bytes, Instant now) {
-        this.reservedBytes = Math.max(0L, this.reservedBytes - bytes);
-        this.updatedAt = now;
-    }
-
-    public void adjustProcessed(long deltaBytes, Instant now) {
-        this.processedUsedBytes = Math.max(0L, this.processedUsedBytes + deltaBytes);
-        this.updatedAt = now;
-    }
-
-    public void reclaimMedia(long rawBytes, long processedBytes, Instant now) {
-        this.rawUsedBytes = Math.max(0L, this.rawUsedBytes - Math.max(0L, rawBytes));
-        this.processedUsedBytes = Math.max(0L, this.processedUsedBytes - Math.max(0L, processedBytes));
-        this.updatedAt = now;
-    }
-
     public void zeroUsage(Instant now) {
         this.reservedBytes = 0L;
         this.rawUsedBytes = 0L;

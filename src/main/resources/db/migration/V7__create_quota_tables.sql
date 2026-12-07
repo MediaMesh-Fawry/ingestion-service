@@ -33,3 +33,7 @@ CREATE TABLE quota_ledger (
 
 CREATE INDEX idx_quota_ledger_group_created_at
     ON quota_ledger (group_id, created_at);
+
+CREATE INDEX idx_storage_objects_group_committed_user
+    ON storage_objects (group_id, user_id)
+    WHERE status = 'COMMITTED';

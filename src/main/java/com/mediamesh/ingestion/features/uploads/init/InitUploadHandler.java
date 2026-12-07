@@ -86,7 +86,15 @@ public class InitUploadHandler {
             throw ex;
         }
 
-        uploadLifecycleService.markPending(uploadId, providerUploadId, bucket, objectKey);
+        if (!uploadLifecycleService.markPending(uploadId, providerUploadId, bucket, objectKey)) {
+            uploadLifecycleService.markAllocationFailed(uploadId);
+            try {
+                objectStorageProvider.abortMultipart(bucket, objectKey, providerUploadId);
+            } catch (RuntimeException ignored) {
+                // Best-effort abort; placeholder ABORT_MP cleanup handles retries if needed
+            }
+            throw ApiException.gone("Library or group has been deleted");
+        }
 
         int recommendedConcurrency = PartGeometry.recommendedConcurrency(plan.partSizeBytes());
 

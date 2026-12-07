@@ -97,6 +97,10 @@ public class CompleteUploadHandler {
         if (commitOutcome == CommitOutcome.TOMBSTONED) {
             throw ApiException.gone("Media, library, or group has been deleted");
         }
+        if (commitOutcome == CommitOutcome.QUOTA_EXCEEDED) {
+            throw ApiException.quotaExceeded(
+                    "Uploaded object size (" + verified.sizeBytes() + " bytes) exceeds group storage quota");
+        }
         if (commitOutcome != CommitOutcome.COMMITTED) {
             throw ApiException.conflict("Upload state changed concurrently during commit");
         }

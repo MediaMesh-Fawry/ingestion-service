@@ -2,6 +2,7 @@ package com.mediamesh.ingestion.storage.quota;
 
 import com.mediamesh.ingestion.common.config.QuotaProperties;
 import com.mediamesh.ingestion.common.exception.ApiException;
+import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -11,8 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Atomic per-group storage quota operations backed by pessimistic row locking
- * ({@code SELECT ... FOR UPDATE}) and an idempotent {@code quota_ledger}.
+ * Atomic per-group storage quota operations backed by single-statement conditional updates
+ * and an idempotent {@code quota_ledger}.
  */
 @Slf4j
 @Service
@@ -22,6 +23,7 @@ public class QuotaService {
 
     private final GroupStorageQuotaRepository groupStorageQuotaRepository;
     private final QuotaLedgerRepository quotaLedgerRepository;
+    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final QuotaProperties quotaProperties;
 
     /**
@@ -33,22 +35,31 @@ public class QuotaService {
     }
 
     /**
-     * Atomically reserves {@code declaredBytes} for a new upload session, throwing
-     * {@code 507 QUOTA_EXCEEDED} if {@code raw_used_bytes + reserved_bytes + declaredBytes > quota_bytes}.
+     * Lazy-provisions {@code group_storage_quota} if absent and atomically reserves
+     * {@code declaredBytes}, throwing {@code 413 QUOTA_EXCEEDED} if the invariant
+     * {@code raw_used_bytes + reserved_bytes + declaredBytes <= quota_bytes} fails.
      */
     @Transactional
-    public void reserveForUpload(UUID groupId, UUID uploadId, long declaredBytes, Instant now) {
+    public void reserveAtomicQuota(UUID groupId, long declaredBytes, Instant now) {
         groupStorageQuotaRepository.insertDefaultIfAbsent(groupId, quotaProperties.defaultBytes(), now);
-        GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findByGroupIdForUpdate(groupId)
-                .orElseThrow(() -> ApiException.quotaExceeded("No quota record found for group " + groupId));
-
-        if (!quota.hasCapacityFor(declaredBytes)) {
-            throw ApiException.quotaExceeded(
-                    "Group storage quota exceeded for group " + groupId);
+        groupStorageQuotaRepository.findByGroupIdForUpdate(groupId);
+        if (deletedGroupTombstoneRepository.existsById(groupId)) {
+            throw ApiException.gone("Group has been deleted");
         }
+        int updated = groupStorageQuotaRepository.reserveIfWithinQuota(groupId, declaredBytes, now);
+        if (updated == 0) {
+            throw ApiException.quotaExceeded("Group storage quota exceeded for group " + groupId);
+        }
+    }
 
-        int inserted = quotaLedgerRepository.insertIgnore(
-                "UPLOAD_RESERVE:" + uploadId,
+    /**
+     * Records the idempotent {@code reserve:{uploadId}} ledger entry after {@code storage_objects}
+     * has been inserted and flushed.
+     */
+    @Transactional
+    public void recordReserveLedger(UUID groupId, UUID uploadId, long declaredBytes, Instant now) {
+        quotaLedgerRepository.insertIgnore(
+                "reserve:" + uploadId,
                 groupId,
                 uploadId,
                 declaredBytes,
@@ -56,52 +67,55 @@ public class QuotaService {
                 0L,
                 QuotaLedgerReason.UPLOAD_RESERVE.name(),
                 now);
-        if (inserted == 1) {
-            quota.reserve(declaredBytes, now);
-            groupStorageQuotaRepository.save(quota);
-        }
     }
 
     /**
-     * Releases {@code declaredBytes} from {@code reserved_bytes} and adds {@code verifiedBytes}
-     * to {@code raw_used_bytes} upon verified upload commit.
+     * Releases {@code declaredBytes} from {@code reserved_bytes} and adds {@code actualBytes}
+     * to {@code raw_used_bytes} upon verified upload commit if within {@code quota_bytes}.
+     *
+     * @return {@code true} if committed (or already recorded in ledger / quota row absent);
+     *         {@code false} if {@code actualBytes} would exceed {@code quota_bytes}
      */
     @Transactional
-    public void commitUpload(
-            UUID groupId, UUID uploadId, long declaredBytes, long verifiedBytes, Instant now) {
-        GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findByGroupIdForUpdate(groupId).orElse(null);
-        if (quota == null) {
-            return;
-        }
-
+    public boolean tryCommitUpload(
+            UUID groupId, UUID uploadId, long declaredBytes, long actualBytes, Instant now) {
         int inserted = quotaLedgerRepository.insertIgnore(
-                "UPLOAD_COMMIT:" + uploadId,
+                "commit:" + uploadId,
                 groupId,
                 uploadId,
                 -declaredBytes,
-                verifiedBytes,
+                actualBytes,
                 0L,
                 QuotaLedgerReason.UPLOAD_COMMIT.name(),
                 now);
-        if (inserted == 1) {
-            quota.commit(declaredBytes, verifiedBytes, now);
-            groupStorageQuotaRepository.save(quota);
+        if (inserted == 0) {
+            return true;
         }
+        int updated = groupStorageQuotaRepository.commitIfWithinQuota(
+                groupId, declaredBytes, actualBytes, now);
+        if (updated == 1) {
+            return true;
+        }
+        return !groupStorageQuotaRepository.existsById(groupId);
     }
 
     /**
-     * Releases {@code declaredBytes} from {@code reserved_bytes} when an un-committed upload
+     * Releases {@code declaredBytes} from {@code reserved_bytes} when an uncommitted upload
      * fails, aborts, expires, or is tombstoned.
      */
     @Transactional
     public void releaseReserved(UUID groupId, UUID uploadId, long declaredBytes, Instant now) {
-        GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findByGroupIdForUpdate(groupId).orElse(null);
-        if (quota == null) {
+        if (declaredBytes <= 0L) {
             return;
         }
-
+        // Serialize with GROUP_DELETED (reclaimOnGroupDelete) via the quota row lock
+        // so we never write a duplicate UPLOAD_RELEASE ledger entry after group_delete.
+        groupStorageQuotaRepository.findByGroupIdForUpdate(groupId);
+        if (deletedGroupTombstoneRepository.existsById(groupId)) {
+            return;
+        }
         int inserted = quotaLedgerRepository.insertIgnore(
-                "UPLOAD_RELEASE:" + uploadId,
+                "release:" + uploadId,
                 groupId,
                 uploadId,
                 -declaredBytes,
@@ -110,8 +124,7 @@ public class QuotaService {
                 QuotaLedgerReason.UPLOAD_RELEASE.name(),
                 now);
         if (inserted == 1) {
-            quota.release(declaredBytes, now);
-            groupStorageQuotaRepository.save(quota);
+            groupStorageQuotaRepository.releaseReserved(groupId, declaredBytes, now);
         }
     }
 
@@ -124,13 +137,8 @@ public class QuotaService {
         if (deltaBytes == 0L) {
             return;
         }
-        GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findByGroupIdForUpdate(groupId).orElse(null);
-        if (quota == null) {
-            return;
-        }
-
         int inserted = quotaLedgerRepository.insertIgnore(
-                "DERIVED_SET:" + mediaId + ":" + attempt,
+                "derived:" + mediaId + ":a" + attempt,
                 groupId,
                 uploadId,
                 0L,
@@ -139,44 +147,84 @@ public class QuotaService {
                 QuotaLedgerReason.DERIVED_SET.name(),
                 now);
         if (inserted == 1) {
-            quota.adjustProcessed(deltaBytes, now);
-            groupStorageQuotaRepository.save(quota);
+            groupStorageQuotaRepository.adjustProcessed(groupId, deltaBytes, now);
         }
     }
 
     /**
-     * Reclaims {@code rawBytes} and {@code processedBytes} when a committed media item is deleted
-     * via {@code MEDIA_DELETED} or {@code LIBRARY_DELETED}.
+     * Reclaims reserved, raw, and processed bytes on {@code MEDIA_DELETED}.
      */
     @Transactional
     public void reclaimOnMediaDelete(
             UUID groupId,
             UUID mediaId,
             UUID uploadId,
+            long reservedBytes,
             long rawBytes,
             long processedBytes,
-            QuotaLedgerReason reason,
             Instant now) {
-        if (rawBytes <= 0L && processedBytes <= 0L) {
-            return;
-        }
-        GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findByGroupIdForUpdate(groupId).orElse(null);
-        if (quota == null) {
+        reclaimObject(
+                "delete:" + mediaId,
+                QuotaLedgerReason.MEDIA_DELETE,
+                groupId,
+                uploadId,
+                reservedBytes,
+                rawBytes,
+                processedBytes,
+                now);
+    }
+
+    /**
+     * Reclaims reserved, raw, and processed bytes on {@code LIBRARY_DELETED}.
+     */
+    @Transactional
+    public void reclaimOnLibraryDelete(
+            UUID groupId,
+            UUID libraryId,
+            UUID uploadId,
+            long reservedBytes,
+            long rawBytes,
+            long processedBytes,
+            Instant now) {
+        reclaimObject(
+                "library_delete:" + libraryId + ":" + uploadId,
+                QuotaLedgerReason.LIBRARY_DELETE,
+                groupId,
+                uploadId,
+                reservedBytes,
+                rawBytes,
+                processedBytes,
+                now);
+    }
+
+    private void reclaimObject(
+            String idempotencyKey,
+            QuotaLedgerReason reason,
+            UUID groupId,
+            UUID uploadId,
+            long reservedBytes,
+            long rawBytes,
+            long processedBytes,
+            Instant now) {
+        long safeReserved = Math.max(0L, reservedBytes);
+        long safeRaw = Math.max(0L, rawBytes);
+        long safeProcessed = Math.max(0L, processedBytes);
+        if (safeReserved == 0L && safeRaw == 0L && safeProcessed == 0L) {
             return;
         }
 
         int inserted = quotaLedgerRepository.insertIgnore(
-                reason.name() + ":" + mediaId,
+                idempotencyKey,
                 groupId,
                 uploadId,
-                0L,
-                -Math.max(0L, rawBytes),
-                -Math.max(0L, processedBytes),
+                -safeReserved,
+                -safeRaw,
+                -safeProcessed,
                 reason.name(),
                 now);
         if (inserted == 1) {
-            quota.reclaimMedia(rawBytes, processedBytes, now);
-            groupStorageQuotaRepository.save(quota);
+            groupStorageQuotaRepository.reclaimObjectUsage(
+                    groupId, safeReserved, safeRaw, safeProcessed, now);
         }
     }
 
@@ -196,7 +244,7 @@ public class QuotaService {
         }
 
         int inserted = quotaLedgerRepository.insertIgnore(
-                "GROUP_DELETE:" + groupId,
+                "group_delete:" + groupId,
                 groupId,
                 null,
                 -quota.getReservedBytes(),

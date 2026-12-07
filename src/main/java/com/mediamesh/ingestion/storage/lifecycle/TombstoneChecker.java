@@ -19,6 +19,13 @@ public class TombstoneChecker {
     private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
 
     /**
+     * Returns {@code true} if the group has been deleted.
+     */
+    public boolean isGroupDeleted(UUID groupId) {
+        return deletedGroupTombstoneRepository.existsById(groupId);
+    }
+
+    /**
      * Returns {@code true} if the target library or group has been deleted.
      */
     public boolean isLibraryOrGroupDeleted(UUID libraryId, UUID groupId) {
@@ -27,10 +34,18 @@ public class TombstoneChecker {
     }
 
     /**
+     * Returns {@code true} if the media item or its group has been deleted.
+     */
+    public boolean isMediaOrGroupDeleted(UUID mediaId, UUID groupId) {
+        return deletedMediaTombstoneRepository.existsById(mediaId)
+                || deletedGroupTombstoneRepository.existsById(groupId);
+    }
+
+    /**
      * Returns {@code true} if any of the media, library, or group has been deleted.
      */
     public boolean isAnyDeleted(UUID mediaId, UUID libraryId, UUID groupId) {
-        return deletedMediaTombstoneRepository.existsById(mediaId)
-                || isLibraryOrGroupDeleted(libraryId, groupId);
+        return isMediaOrGroupDeleted(mediaId, groupId)
+                || deletedLibraryTombstoneRepository.existsById(libraryId);
     }
 }

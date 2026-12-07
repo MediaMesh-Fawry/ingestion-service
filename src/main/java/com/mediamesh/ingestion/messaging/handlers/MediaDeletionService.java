@@ -8,7 +8,6 @@ import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
-import com.mediamesh.ingestion.storage.quota.QuotaLedgerReason;
 import com.mediamesh.ingestion.storage.quota.QuotaService;
 import java.time.Instant;
 import java.util.List;
@@ -16,6 +15,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Shared deletion cascade and cleanup-enqueueing helpers used across
@@ -35,36 +35,39 @@ public class MediaDeletionService {
     /**
      * Records a media tombstone and cascades deletion or upload abortion for {@code entity}.
      */
+    @Transactional
     public void deleteMediaEntity(
             StorageObjectEntity entity, Instant now, boolean enqueuePerMediaObjectDeletes) {
-        deleteMediaEntity(entity, now, enqueuePerMediaObjectDeletes, QuotaLedgerReason.MEDIA_DELETE);
+        deleteMediaInternal(
+                entity,
+                now,
+                enqueuePerMediaObjectDeletes ? DeletionScope.MEDIA : DeletionScope.GROUP,
+                null);
     }
 
     /**
-     * Records a media tombstone and cascades deletion or upload abortion for {@code entity},
-     * reclaiming or releasing quota under {@code reclaimReason}.
+     * Records a media tombstone and cascades deletion or upload abortion for {@code entity}
+     * within a {@code LIBRARY_DELETED} event, attributing quota ledger entries to {@code libraryId}.
      */
-    public void deleteMediaEntity(
+    @Transactional
+    public void deleteMediaForLibrary(StorageObjectEntity entity, UUID libraryId, Instant now) {
+        deleteMediaInternal(entity, now, DeletionScope.LIBRARY, libraryId);
+    }
+
+    private void deleteMediaInternal(
             StorageObjectEntity entity,
             Instant now,
-            boolean enqueuePerMediaObjectDeletes,
-            QuotaLedgerReason reclaimReason) {
+            DeletionScope scope,
+            UUID libraryId) {
         UUID mediaId = entity.getMediaId();
         deletedMediaTombstoneRepository.insertIgnore(mediaId, entity.getGroupId());
 
         StorageObjectStatus status = entity.getStatus();
         if (status == StorageObjectStatus.COMMITTED) {
             if (storageObjectRepository.markDeletedByMediaId(mediaId) == 1
-                    && enqueuePerMediaObjectDeletes) {
+                    && scope != DeletionScope.GROUP) {
                 long rawBytes = entity.getActualSize() != null ? entity.getActualSize() : 0L;
-                quotaService.reclaimOnMediaDelete(
-                        entity.getGroupId(),
-                        mediaId,
-                        entity.getUploadId(),
-                        rawBytes,
-                        entity.getProcessedSizeBytes(),
-                        reclaimReason,
-                        now);
+                reclaimQuota(scope, entity, libraryId, 0L, rawBytes, entity.getProcessedSizeBytes(), now);
                 storageCleanupRepository.save(StorageCleanupEntity.deleteObject(entity, now));
                 enqueueDeletePrefix(
                         s3Properties.processedBucket(),
@@ -77,9 +80,8 @@ public class MediaDeletionService {
                     List.of(StorageObjectStatus.ALLOCATING, StorageObjectStatus.PENDING),
                     StorageObjectStatus.ABORTED);
             if (aborted == 1) {
-                if (enqueuePerMediaObjectDeletes) {
-                    quotaService.releaseReserved(
-                            entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
+                if (scope != DeletionScope.GROUP) {
+                    reclaimQuota(scope, entity, libraryId, entity.getDeclaredSize(), 0L, 0L, now);
                 }
                 storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));
             }
@@ -92,8 +94,45 @@ public class MediaDeletionService {
         }
     }
 
+    private void reclaimQuota(
+            DeletionScope scope,
+            StorageObjectEntity entity,
+            UUID libraryId,
+            long reservedBytes,
+            long rawBytes,
+            long processedBytes,
+            Instant now) {
+        switch (scope) {
+            case MEDIA -> quotaService.reclaimOnMediaDelete(
+                    entity.getGroupId(),
+                    entity.getMediaId(),
+                    entity.getUploadId(),
+                    reservedBytes,
+                    rawBytes,
+                    processedBytes,
+                    now);
+            case LIBRARY -> quotaService.reclaimOnLibraryDelete(
+                    entity.getGroupId(),
+                    libraryId,
+                    entity.getUploadId(),
+                    reservedBytes,
+                    rawBytes,
+                    processedBytes,
+                    now);
+            case GROUP -> {
+                // Group deletion reclaims all counters in one group-level operation.
+            }
+        }
+    }
+
     /** Enqueues a {@code DELETE_PREFIX} task in {@code storage_cleanup}. */
     public void enqueueDeletePrefix(String bucket, String prefix, Instant runAfter) {
         storageCleanupRepository.save(StorageCleanupEntity.deletePrefix(bucket, prefix, runAfter));
+    }
+
+    private enum DeletionScope {
+        MEDIA,
+        LIBRARY,
+        GROUP
     }
 }

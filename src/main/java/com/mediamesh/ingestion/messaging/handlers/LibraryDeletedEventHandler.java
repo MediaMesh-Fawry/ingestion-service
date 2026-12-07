@@ -5,7 +5,6 @@ import com.mediamesh.ingestion.messaging.EventPayloadReader;
 import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
-import com.mediamesh.ingestion.storage.quota.QuotaLedgerReason;
 import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import java.time.Instant;
 import java.util.List;
@@ -44,7 +43,7 @@ public class LibraryDeletedEventHandler implements LibraryEventHandler {
 
         List<StorageObjectEntity> objects = storageObjectRepository.findByLibraryId(libraryId);
         for (StorageObjectEntity entity : objects) {
-            mediaDeletionService.deleteMediaEntity(entity, now, true, QuotaLedgerReason.LIBRARY_DELETE);
+            mediaDeletionService.deleteMediaForLibrary(entity, libraryId, now);
         }
         log.info(
                 "LIBRARY_DELETED cascaded libraryId={} groupId={} mediaCount={}",

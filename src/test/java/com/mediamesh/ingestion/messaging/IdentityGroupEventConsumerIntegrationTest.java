@@ -87,11 +87,11 @@ class IdentityGroupEventConsumerIntegrationTest {
     @BeforeEach
     void setUp() {
         storageCleanupRepository.deleteAll();
+        quotaLedgerRepository.deleteAll();
+        groupStorageQuotaRepository.deleteAll();
         storageObjectRepository.deleteAll();
         deletedMediaTombstoneRepository.deleteAll();
         deletedGroupTombstoneRepository.deleteAll();
-        quotaLedgerRepository.deleteAll();
-        groupStorageQuotaRepository.deleteAll();
         membershipRepository.deleteAll();
         libraryRepository.deleteAll();
         processedEventRepository.deleteAll();
