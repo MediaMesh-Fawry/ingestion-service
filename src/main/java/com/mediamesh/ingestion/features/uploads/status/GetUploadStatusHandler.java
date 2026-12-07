@@ -19,7 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
- * Returns resumable upload status, querying paginated S3 {@code ListParts} only while actively uploading.
+ * Returns resumable upload status, querying S3 {@code ListParts} only when {@code includeParts=true} and actively uploading.
  */
 @Service
 @RequiredArgsConstructor
@@ -29,7 +29,7 @@ public class GetUploadStatusHandler {
     private final AccessChecker accessChecker;
     private final ObjectStorageProvider objectStorageProvider;
 
-    public UploadStatusResponse handle(UUID uploadId, UUID userId) {
+    public UploadStatusResponse handle(UUID uploadId, UUID userId, boolean includeParts) {
         StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
 
         if (!accessChecker.isActiveGroupMember(userId, entity.getGroupId())) {
@@ -43,7 +43,7 @@ public class GetUploadStatusHandler {
             return buildEmptyPartsResponse(entity, StorageObjectStatus.EXPIRED.toOpenApiStatus());
         }
 
-        if (dbStatus != StorageObjectStatus.PENDING || entity.getProviderUploadId() == null) {
+        if (!includeParts || dbStatus != StorageObjectStatus.PENDING || entity.getProviderUploadId() == null) {
             return buildEmptyPartsResponse(entity, dbStatus.toOpenApiStatus());
         }
 

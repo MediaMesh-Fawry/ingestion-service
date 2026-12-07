@@ -42,7 +42,7 @@ class GetUploadStatusHandlerTest {
         when(uploadLifecycleService.requireOwnedUpload(uploadId, otherUserId))
                 .thenThrow(ApiException.forbidden("Upload does not belong to the requesting user"));
 
-        assertThatThrownBy(() -> handler.handle(uploadId, otherUserId))
+        assertThatThrownBy(() -> handler.handle(uploadId, otherUserId, false))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.FORBIDDEN);
@@ -60,7 +60,7 @@ class GetUploadStatusHandlerTest {
         when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
         when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(false);
 
-        assertThatThrownBy(() -> handler.handle(uploadId, userId))
+        assertThatThrownBy(() -> handler.handle(uploadId, userId, false))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.FORBIDDEN);
@@ -69,7 +69,31 @@ class GetUploadStatusHandlerTest {
     }
 
     @Test
-    void returnsSortedUploadedPartsAndMissingPartNumbersWhenUploading() {
+    void skipsS3ListPartsByDefaultWhenIncludePartsIsFalse() {
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.HOURS);
+        StorageObjectEntity entity = entityWithStatus(
+                uploadId, userId, StorageObjectStatus.PENDING, "provider-1", expiresAt);
+
+        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
+        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+
+        UploadStatusResponse response = handler.handle(uploadId, userId, false);
+
+        assertThat(response.uploadId()).isEqualTo(uploadId);
+        assertThat(response.mediaId()).isEqualTo(entity.getMediaId());
+        assertThat(response.status()).isEqualTo("UPLOADING");
+        assertThat(response.partSizeBytes()).isEqualTo(8_388_608L);
+        assertThat(response.totalParts()).isEqualTo(4);
+        assertThat(response.expiresAt()).isEqualTo(expiresAt);
+        assertThat(response.uploadedParts()).isEmpty();
+        assertThat(response.missingPartNumbers()).isEmpty();
+        verify(objectStorageProvider, never()).listParts(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void returnsSortedUploadedPartsAndMissingPartNumbersWhenIncludePartsIsTrue() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         Instant expiresAt = Instant.now().plus(1, ChronoUnit.HOURS);
@@ -83,7 +107,7 @@ class GetUploadStatusHandlerTest {
                         new UploadedPart(3, 4_194_304L, "etag-3", "crc3"),
                         new UploadedPart(1, 8_388_608L, "etag-1", "crc1")));
 
-        UploadStatusResponse response = handler.handle(uploadId, userId);
+        UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
         assertThat(response.uploadId()).isEqualTo(uploadId);
         assertThat(response.mediaId()).isEqualTo(entity.getMediaId());
@@ -107,7 +131,7 @@ class GetUploadStatusHandlerTest {
         when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
         when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
 
-        UploadStatusResponse response = handler.handle(uploadId, userId);
+        UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
         assertThat(response.status()).isEqualTo("EXPIRED");
         assertThat(response.uploadedParts()).isEmpty();
@@ -125,7 +149,7 @@ class GetUploadStatusHandlerTest {
         when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
         when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
 
-        UploadStatusResponse response = handler.handle(uploadId, userId);
+        UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
         assertThat(response.status()).isEqualTo("UPLOADING");
         assertThat(response.uploadedParts()).isEmpty();
@@ -146,7 +170,7 @@ class GetUploadStatusHandlerTest {
         when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
         when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
 
-        UploadStatusResponse response = handler.handle(uploadId, userId);
+        UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
         assertThat(response.status()).isEqualTo(status.toOpenApiStatus());
         assertThat(response.uploadedParts()).isEmpty();

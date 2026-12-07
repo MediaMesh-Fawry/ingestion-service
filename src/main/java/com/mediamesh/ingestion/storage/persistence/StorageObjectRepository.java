@@ -25,6 +25,36 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
 
     List<StorageObjectEntity> findByGroupId(UUID groupId);
 
+    @Query("""
+            SELECT s FROM StorageObjectEntity s
+            WHERE s.userId = :userId
+              AND (
+                  (s.status = PENDING AND s.expiresAt > :now)
+                  OR s.status = COMMITTING
+              )
+            ORDER BY s.createdAt DESC
+            """)
+    List<StorageObjectEntity> findResumableUploadsByUser(
+            @Param("userId") UUID userId,
+            @Param("now") Instant now,
+            Pageable pageable);
+
+    @Query("""
+            SELECT s FROM StorageObjectEntity s
+            WHERE s.userId = :userId
+              AND s.groupId = :groupId
+              AND (
+                  (s.status = PENDING AND s.expiresAt > :now)
+                  OR s.status = COMMITTING
+              )
+            ORDER BY s.createdAt DESC
+            """)
+    List<StorageObjectEntity> findResumableUploadsByUserAndGroup(
+            @Param("userId") UUID userId,
+            @Param("groupId") UUID groupId,
+            @Param("now") Instant now,
+            Pageable pageable);
+
     List<StorageObjectEntity> findByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(
             StorageObjectStatus status, Instant cutoff, Pageable pageable);
 

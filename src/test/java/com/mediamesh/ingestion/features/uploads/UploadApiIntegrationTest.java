@@ -460,6 +460,17 @@ class UploadApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value("UPLOADING"))
                 .andExpect(jsonPath("$.totalParts").value(2))
                 .andExpect(jsonPath("$.uploadedParts").isEmpty())
+                .andExpect(jsonPath("$.missingPartNumbers").isEmpty());
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .queryParam("includeParts", "true")
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.uploadId").value(uploadId))
+                .andExpect(jsonPath("$.status").value("UPLOADING"))
+                .andExpect(jsonPath("$.totalParts").value(2))
+                .andExpect(jsonPath("$.uploadedParts").isEmpty())
                 .andExpect(jsonPath("$.missingPartNumbers[0]").value(1))
                 .andExpect(jsonPath("$.missingPartNumbers[1]").value(2));
 
@@ -474,6 +485,15 @@ class UploadApiIntegrationTest {
         putPresigned(presignPart(userId, uploadId, 1, crc1), part1Bytes);
 
         mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.status").value("UPLOADING"))
+                .andExpect(jsonPath("$.uploadedParts").isEmpty())
+                .andExpect(jsonPath("$.missingPartNumbers").isEmpty());
+
+        mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", uploadId)
+                .queryParam("includeParts", "true")
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -501,6 +521,104 @@ class UploadApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PROCESSING"))
                 .andExpect(jsonPath("$.uploadedParts").isEmpty())
                 .andExpect(jsonPath("$.missingPartNumbers").isEmpty());
+    }
+
+    @Test
+    void listUploadsReturnsActiveSessionsFiltersByGroupAndExcludesAborted() throws Exception {
+        UUID userUuid = UUID.randomUUID();
+        UUID otherUserUuid = UUID.randomUUID();
+        UUID groupA = UUID.randomUUID();
+        UUID libraryA = UUID.randomUUID();
+        UUID groupB = UUID.randomUUID();
+        UUID libraryB = UUID.randomUUID();
+        UUID nonMemberGroup = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupA, libraryA);
+        grantUploadAccess(userUuid, groupB, libraryB);
+        String userId = userUuid.toString();
+
+        mockMvc.perform(get("/api/v1/uploads"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        mockMvc.perform(get("/api/v1/uploads")
+                .queryParam("groupId", nonMemberGroup.toString())
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        String uploadA = objectMapper.readTree(mockMvc.perform(post("/api/v1/uploads/init")
+                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "groupId": "%s",
+                                  "libraryId": "%s",
+                                  "fileName": "first.mp4",
+                                  "contentType": "video/mp4",
+                                  "fileSizeBytes": %d
+                                }
+                                """.formatted(groupA, libraryA, 10L * MIB)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString())
+                .get("uploadId")
+                .asString();
+
+        String uploadB = objectMapper.readTree(mockMvc.perform(post("/api/v1/uploads/init")
+                        .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "groupId": "%s",
+                                  "libraryId": "%s",
+                                  "fileName": "second.mp4",
+                                  "contentType": "video/mp4",
+                                  "fileSizeBytes": %d
+                                }
+                                """.formatted(groupB, libraryB, 12L * MIB)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString())
+                .get("uploadId")
+                .asString();
+
+        mockMvc.perform(get("/api/v1/uploads")
+                .header(IdentityHeaderResolver.USER_ID_HEADER, otherUserUuid.toString()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.uploads").isEmpty());
+
+        mockMvc.perform(get("/api/v1/uploads")
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.uploads.length()").value(2))
+                .andExpect(jsonPath("$.uploads[0].uploadId").value(uploadB))
+                .andExpect(jsonPath("$.uploads[0].status").value("UPLOADING"))
+                .andExpect(jsonPath("$.uploads[0].fileName").value("second.mp4"))
+                .andExpect(jsonPath("$.uploads[1].uploadId").value(uploadA))
+                .andExpect(jsonPath("$.uploads[1].status").value("UPLOADING"))
+                .andExpect(jsonPath("$.uploads[1].fileName").value("first.mp4"));
+
+        mockMvc.perform(get("/api/v1/uploads")
+                .queryParam("groupId", groupA.toString())
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploads.length()").value(1))
+                .andExpect(jsonPath("$.uploads[0].uploadId").value(uploadA))
+                .andExpect(jsonPath("$.uploads[0].groupId").value(groupA.toString()));
+
+        mockMvc.perform(post("/api/v1/uploads/{uploadId}/abort", uploadA)
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/uploads")
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploads.length()").value(1))
+                .andExpect(jsonPath("$.uploads[0].uploadId").value(uploadB));
     }
 
     private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {

@@ -9,10 +9,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Endpoint for querying resumable upload status and server-verified uploaded/missing parts.
+ * Endpoint for querying resumable upload status and optionally server-verified uploaded/missing parts.
  */
 @RestController
 @RequestMapping("/api/v1/uploads")
@@ -24,9 +25,10 @@ public class GetUploadStatusController {
     @GetMapping("/{uploadId}/status")
     public ResponseEntity<UploadStatusResponse> getUploadStatus(
             @RequestHeader(IdentityHeaderResolver.USER_ID_HEADER) String userIdHeader,
-            @PathVariable UUID uploadId) {
+            @PathVariable UUID uploadId,
+            @RequestParam(defaultValue = "false") boolean includeParts) {
         UUID userId = IdentityHeaderResolver.parseUserId(userIdHeader);
-        UploadStatusResponse response = handler.handle(uploadId, userId);
+        UploadStatusResponse response = handler.handle(uploadId, userId, includeParts);
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
