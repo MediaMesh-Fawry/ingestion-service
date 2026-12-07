@@ -73,8 +73,7 @@ public class UploadLifecycleService {
         Instant maxExpiresAt = entity.getCreatedAt().plus(s3Properties.maxUploadLifetime());
         Instant candidateExpiresAt = now.plus(s3Properties.uploadTtl());
         Instant newExpiresAt = candidateExpiresAt.isAfter(maxExpiresAt) ? maxExpiresAt : candidateExpiresAt;
-        transactionTemplate.executeWithoutResult(
-                status -> storageObjectRepository.slideExpiresAt(entity.getUploadId(), newExpiresAt));
+        storageObjectRepository.slideExpiresAt(entity.getUploadId(), newExpiresAt);
     }
 
     /**
@@ -92,10 +91,10 @@ public class UploadLifecycleService {
      * Marks an {@code ALLOCATING} upload session as {@code FAILED} when multipart creation fails.
      */
     public void markAllocationFailed(UUID uploadId) {
-        transactionTemplate.executeWithoutResult(status -> storageObjectRepository.transitionStatus(
+        storageObjectRepository.transitionStatus(
                 uploadId,
                 List.of(StorageObjectStatus.ALLOCATING),
-                StorageObjectStatus.FAILED));
+                StorageObjectStatus.FAILED);
     }
 
     /**
@@ -165,8 +164,7 @@ public class UploadLifecycleService {
      * Rolls back a {@code COMMITTING} upload to {@code PENDING}.
      */
     public void rollbackCommitToPending(UUID uploadId) {
-        transactionTemplate.executeWithoutResult(
-                status -> storageObjectRepository.rollbackCommitToPending(uploadId));
+        storageObjectRepository.rollbackCommitToPending(uploadId);
     }
 
     /**

@@ -7,24 +7,28 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Repository for {@link OutboxEventEntity} supporting {@code FOR UPDATE SKIP LOCKED} batch claiming.
+ * Repository for {@link OutboxEventEntity} supporting
+ * {@code FOR UPDATE SKIP LOCKED} batch claiming.
  */
 public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, UUID> {
 
-    @Query(
-            value = """
-                    SELECT * FROM outbox_events
-                    WHERE status = 'PENDING'
-                      AND next_retry_at <= :now
-                    ORDER BY created_at ASC
-                    LIMIT :limit
-                    FOR UPDATE SKIP LOCKED
-                    """,
-            nativeQuery = true)
+    @Transactional(propagation = Propagation.MANDATORY) // to ensure that the caller has an active transaction (for db
+                                                        // lock)
+    @Query(value = """
+            SELECT * FROM outbox_events
+            WHERE status = 'PENDING'
+              AND next_retry_at <= :now
+            ORDER BY created_at ASC
+            LIMIT :limit
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
     List<OutboxEventEntity> claimDueEvents(@Param("now") Instant now, @Param("limit") int limit);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE OutboxEventEntity o
@@ -35,6 +39,7 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, 
             """)
     int markPublished(@Param("eventId") UUID eventId);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE OutboxEventEntity o

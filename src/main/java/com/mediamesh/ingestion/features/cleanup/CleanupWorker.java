@@ -26,7 +26,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Background reconciliation worker draining deferred S3 cleanup tasks,
@@ -45,7 +44,6 @@ public class CleanupWorker {
     private final UploadLifecycleService uploadLifecycleService;
     private final ObjectStorageProvider objectStorageProvider;
     private final ObjectIntegrityVerifier objectIntegrityVerifier;
-    private final TransactionTemplate transactionTemplate;
     private final CleanupProperties properties;
 
     @Scheduled(fixedDelayString = "${storage.cleanup.poll-interval:30s}")
@@ -63,9 +61,8 @@ public class CleanupWorker {
         Instant now = Instant.now();
         Instant leaseUntil = now.plus(properties.leaseDuration());
 
-        List<StorageCleanupEntity> claimed = transactionTemplate.execute(
-                status -> storageCleanupRepository.claimDueTasksWithLease(
-                        now, leaseUntil, properties.batchSize()));
+        List<StorageCleanupEntity> claimed = storageCleanupRepository.claimDueTasksWithLease(
+                now, leaseUntil, properties.batchSize());
 
         if (claimed == null || claimed.isEmpty()) { // null is defensive no actual claim, empty is no due tasks
             return 0;
@@ -75,8 +72,7 @@ public class CleanupWorker {
         for (StorageCleanupEntity task : claimed) {
             try {
                 executeCleanupTask(task);
-                transactionTemplate.executeWithoutResult(
-                        status -> storageCleanupRepository.deleteById(task.getId()));
+                storageCleanupRepository.deleteById(task.getId());
                 succeeded++;
             } catch (RuntimeException ex) {
                 int nextAttempts = task.getAttempts() + 1;
@@ -91,9 +87,8 @@ public class CleanupWorker {
                         nextAttempts,
                         nextRunAfter,
                         ex);
-                transactionTemplate.executeWithoutResult(
-                        status -> storageCleanupRepository.rescheduleWithBackoff(
-                                task.getId(), nextAttempts, nextRunAfter));
+                storageCleanupRepository.rescheduleWithBackoff(
+                        task.getId(), nextAttempts, nextRunAfter);
             }
         }
         return succeeded;

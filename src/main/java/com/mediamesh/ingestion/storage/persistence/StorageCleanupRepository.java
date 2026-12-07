@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Repository for {@link StorageCleanupEntity} supporting placeholder deletion
@@ -13,6 +14,7 @@ import org.springframework.data.repository.query.Param;
  */
 public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEntity, Long> {
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             DELETE FROM StorageCleanupEntity c
@@ -24,6 +26,7 @@ public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEn
     int deletePlaceholderAbort(
             @Param("bucket") String bucket, @Param("objectKey") String objectKey);
 
+    @Transactional
     @Query(
             value = """
                     UPDATE storage_cleanup
@@ -43,6 +46,7 @@ public interface StorageCleanupRepository extends JpaRepository<StorageCleanupEn
             @Param("leaseUntil") Instant leaseUntil,
             @Param("limit") int limit);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageCleanupEntity c

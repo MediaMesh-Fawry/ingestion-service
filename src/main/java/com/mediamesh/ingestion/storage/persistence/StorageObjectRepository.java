@@ -10,9 +10,11 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Repository for {@link StorageObjectEntity} providing guarded atomic state transitions
+ * Repository for {@link StorageObjectEntity} providing guarded atomic state
+ * transitions
  * and sweep queries for expired or stuck uploads.
  */
 public interface StorageObjectRepository extends JpaRepository<StorageObjectEntity, UUID> {
@@ -37,6 +39,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
         return findByStatusAndUpdatedAtBeforeOrderByUpdatedAtAsc(StorageObjectStatus.COMMITTING, cutoff, pageable);
     }
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -50,6 +53,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("uploadId") UUID uploadId,
             @Param("providerUploadId") String providerUploadId);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -63,6 +67,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("allowedFrom") Collection<StorageObjectStatus> allowedFrom,
             @Param("target") StorageObjectStatus target);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -78,6 +83,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("expectedChecksum") String expectedChecksum,
             @Param("now") Instant now);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -89,6 +95,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             """)
     int rollbackCommitToPending(@Param("uploadId") UUID uploadId);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -103,6 +110,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("uploadId") UUID uploadId,
             @Param("targetStatus") StorageObjectStatus targetStatus);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -124,6 +132,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("checksumAlgorithm") String checksumAlgorithm,
             @Param("checksumType") String checksumType);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -136,6 +145,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             """)
     int markDeletedByMediaId(@Param("mediaId") UUID mediaId);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
@@ -151,6 +161,7 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
             @Param("attempt") int attempt,
             @Param("processedSizeBytes") long processedSizeBytes);
 
+    @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE StorageObjectEntity s
