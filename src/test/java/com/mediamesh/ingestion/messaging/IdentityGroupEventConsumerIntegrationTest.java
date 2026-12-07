@@ -18,6 +18,10 @@ import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
+import com.mediamesh.ingestion.storage.quota.GroupStorageQuotaEntity;
+import com.mediamesh.ingestion.storage.quota.GroupStorageQuotaRepository;
+import com.mediamesh.ingestion.storage.quota.QuotaLedgerReason;
+import com.mediamesh.ingestion.storage.quota.QuotaLedgerRepository;
 import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipEntity;
 import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipId;
 import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
@@ -71,6 +75,12 @@ class IdentityGroupEventConsumerIntegrationTest {
     @Autowired
     private DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
 
+    @Autowired
+    private GroupStorageQuotaRepository groupStorageQuotaRepository;
+
+    @Autowired
+    private QuotaLedgerRepository quotaLedgerRepository;
+
     @MockitoSpyBean
     private ProcessedEventRepository processedEventRepository;
 
@@ -80,6 +90,8 @@ class IdentityGroupEventConsumerIntegrationTest {
         storageObjectRepository.deleteAll();
         deletedMediaTombstoneRepository.deleteAll();
         deletedGroupTombstoneRepository.deleteAll();
+        quotaLedgerRepository.deleteAll();
+        groupStorageQuotaRepository.deleteAll();
         membershipRepository.deleteAll();
         libraryRepository.deleteAll();
         processedEventRepository.deleteAll();
@@ -90,6 +102,32 @@ class IdentityGroupEventConsumerIntegrationTest {
     @AfterEach
     void tearDown() {
         reset(processedEventRepository);
+    }
+
+    @Test
+    void groupCreatedProvisionsDefaultQuotaIdempotently() {
+        UUID groupId = UUID.randomUUID();
+        String json = """
+                {
+                  "eventId": "%s",
+                  "eventType": "GROUP_CREATED",
+                  "schemaVersion": 1,
+                  "occurredAt": "2026-12-06T09:00:00Z",
+                  "correlationId": "%s",
+                  "producer": "identity-service",
+                  "payload": { "groupId": "%s" }
+                }
+                """.formatted(UUID.randomUUID(), UUID.randomUUID(), groupId);
+
+        sendJson("identity.group.created", json);
+
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> {
+            GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findById(groupId).orElseThrow();
+            assertThat(quota.getQuotaBytes()).isEqualTo(10_737_418_240L);
+            assertThat(quota.getReservedBytes()).isZero();
+            assertThat(quota.getRawUsedBytes()).isZero();
+            assertThat(quota.getProcessedUsedBytes()).isZero();
+        });
     }
 
     @Test
@@ -167,6 +205,15 @@ class IdentityGroupEventConsumerIntegrationTest {
         StorageObjectEntity otherGroup = saveStorageObject(otherGroupMediaId, groupB, libraryB,
                 StorageObjectStatus.COMMITTED);
 
+        groupStorageQuotaRepository.save(GroupStorageQuotaEntity.builder()
+                .groupId(groupA)
+                .quotaBytes(100_000_000L)
+                .reservedBytes(8L * 1024 * 1024)
+                .rawUsedBytes(8L * 1024 * 1024)
+                .processedUsedBytes(5_000L)
+                .updatedAt(now)
+                .build());
+
         sendJson("identity.group.deleted", """
                 {
                   "eventId": "%s",
@@ -210,6 +257,13 @@ class IdentityGroupEventConsumerIntegrationTest {
                     && t.getObjectKey().equals(PartGeometry.processedGroupPrefix(groupA)));
             assertThat(tasks).noneMatch(t -> t.getKind() == CleanupKind.DELETE_OBJECT
                     && t.getObjectKey().equals(committed.getObjectKey()));
+
+            GroupStorageQuotaEntity zeroedQuota = groupStorageQuotaRepository.findById(groupA).orElseThrow();
+            assertThat(zeroedQuota.getReservedBytes()).isZero();
+            assertThat(zeroedQuota.getRawUsedBytes()).isZero();
+            assertThat(zeroedQuota.getProcessedUsedBytes()).isZero();
+            assertThat(quotaLedgerRepository.findByGroupIdOrderByCreatedAtAsc(groupA))
+                    .anyMatch(l -> l.getReason() == QuotaLedgerReason.GROUP_DELETE);
         });
     }
 

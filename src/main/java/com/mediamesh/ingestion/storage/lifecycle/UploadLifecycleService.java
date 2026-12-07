@@ -11,6 +11,7 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.policy.AccessChecker;
+import com.mediamesh.ingestion.storage.quota.QuotaService;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier.VerifiedObject;
 import java.time.Instant;
 import java.util.List;
@@ -31,6 +32,7 @@ public class UploadLifecycleService {
     private final StorageCleanupRepository storageCleanupRepository;
     private final TombstoneChecker tombstoneChecker;
     private final AccessChecker accessChecker;
+    private final QuotaService quotaService;
     private final EventPublisher eventPublisher;
     private final S3Properties s3Properties;
     private final TransactionTemplate transactionTemplate;
@@ -96,19 +98,29 @@ public class UploadLifecycleService {
     public void allocateSession(StorageObjectEntity entity, Instant cleanupRunAfter) {
         transactionTemplate.executeWithoutResult(status -> {
             storageObjectRepository.save(entity);
+            quotaService.reserveForUpload(
+                    entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), entity.getCreatedAt());
             storageCleanupRepository.save(StorageCleanupEntity.placeholderAbort(
                     entity.getBucket(), entity.getObjectKey(), cleanupRunAfter));
         });
     }
 
     /**
-     * Marks an {@code ALLOCATING} upload session as {@code FAILED} when multipart creation fails.
+     * Marks an {@code ALLOCATING} upload session as {@code FAILED} when multipart creation fails
+     * and releases its reserved quota.
      */
     public void markAllocationFailed(UUID uploadId) {
-        storageObjectRepository.transitionStatus(
-                uploadId,
-                List.of(StorageObjectStatus.ALLOCATING),
-                StorageObjectStatus.FAILED);
+        transactionTemplate.executeWithoutResult(status -> {
+            int updated = storageObjectRepository.transitionStatus(
+                    uploadId,
+                    List.of(StorageObjectStatus.ALLOCATING),
+                    StorageObjectStatus.FAILED);
+            if (updated == 1) {
+                storageObjectRepository.findById(uploadId).ifPresent(entity ->
+                        quotaService.releaseReserved(
+                                entity.getGroupId(), uploadId, entity.getDeclaredSize(), Instant.now()));
+            }
+        });
     }
 
     /**
@@ -138,6 +150,12 @@ public class UploadLifecycleService {
         return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
             int updated = storageObjectRepository.transitionStatus(entity.getUploadId(), allowedFrom, target);
             if (updated == 1) {
+                if (target == StorageObjectStatus.ABORTED
+                        || target == StorageObjectStatus.EXPIRED
+                        || target == StorageObjectStatus.FAILED) {
+                    quotaService.releaseReserved(
+                            entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
+                }
                 StorageCleanupEntity cleanup = switch (cleanupKind) {
                     case ABORT_MP -> StorageCleanupEntity.abortMultipart(entity, now);
                     case DELETE_OBJECT -> StorageCleanupEntity.deleteObject(entity, now);
@@ -163,6 +181,8 @@ public class UploadLifecycleService {
                         List.of(StorageObjectStatus.ALLOCATING, StorageObjectStatus.PENDING),
                         StorageObjectStatus.ABORTED);
                 if (aborted == 1) {
+                    quotaService.releaseReserved(
+                            entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
                     storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));
                 }
                 return ClaimOutcome.TOMBSTONED;
@@ -192,6 +212,8 @@ public class UploadLifecycleService {
         transactionTemplate.executeWithoutResult(status -> {
             int updated = storageObjectRepository.recordChecksumMismatch(entity.getUploadId(), targetStatus);
             if (exhausted && updated == 1) {
+                quotaService.releaseReserved(
+                        entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
                 storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));
             }
         });
@@ -210,6 +232,8 @@ public class UploadLifecycleService {
                         List.of(StorageObjectStatus.COMMITTING),
                         StorageObjectStatus.FAILED);
                 if (failed == 1) {
+                    quotaService.releaseReserved(
+                            entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), committedAt);
                     storageCleanupRepository.save(StorageCleanupEntity.deleteObject(entity, committedAt));
                 }
                 return CommitOutcome.TOMBSTONED;
@@ -224,6 +248,12 @@ public class UploadLifecycleService {
             if (updated != 1) {
                 return CommitOutcome.CONCURRENT_CONFLICT;
             }
+            quotaService.commitUpload(
+                    entity.getGroupId(),
+                    entity.getUploadId(),
+                    entity.getDeclaredSize(),
+                    verified.sizeBytes(),
+                    committedAt);
             eventPublisher.mediaUploaded(new MediaUploadedEvent(
                     entity.getMediaId(),
                     entity.getGroupId(),

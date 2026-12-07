@@ -7,6 +7,7 @@ import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
+import com.mediamesh.ingestion.storage.quota.QuotaService;
 import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
 import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import java.time.Instant;
@@ -31,6 +32,7 @@ public class GroupDeletedEventHandler implements IdentityGroupEventHandler {
     private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final StorageObjectRepository storageObjectRepository;
     private final MediaDeletionService mediaDeletionService;
+    private final QuotaService quotaService;
     private final S3Properties s3Properties;
 
     @Override
@@ -50,6 +52,8 @@ public class GroupDeletedEventHandler implements IdentityGroupEventHandler {
         for (StorageObjectEntity entity : objects) {
             mediaDeletionService.deleteMediaEntity(entity, now, false);
         }
+
+        quotaService.reclaimOnGroupDelete(groupId, now);
 
         mediaDeletionService.enqueueDeletePrefix(
                 s3Properties.rawBucket(), PartGeometry.rawGroupPrefix(groupId), now);

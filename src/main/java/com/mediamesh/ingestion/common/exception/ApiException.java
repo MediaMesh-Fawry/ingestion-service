@@ -78,6 +78,10 @@ public class ApiException extends RuntimeException {
                         + maxSize + " bytes).");
     }
 
+    public static ApiException quotaExceeded(String message) {
+        return new ApiException(ErrorCode.QUOTA_EXCEEDED, message);
+    }
+
     public static ApiException commitInProgress(int retryAfterSeconds) {
         return new ApiException(
                 ErrorCode.COMMIT_IN_PROGRESS,

@@ -87,6 +87,8 @@ storage:
     confirm-timeout: 5s
     base-backoff: 2s
     max-backoff: 60s
+  quota:
+    default-bytes: ${STORAGE_QUOTA_DEFAULT_BYTES:10737418240}
 
 management:
   endpoints:

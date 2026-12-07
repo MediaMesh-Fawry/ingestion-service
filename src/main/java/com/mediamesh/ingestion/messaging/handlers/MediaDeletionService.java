@@ -8,6 +8,8 @@ import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
+import com.mediamesh.ingestion.storage.quota.QuotaLedgerReason;
+import com.mediamesh.ingestion.storage.quota.QuotaService;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -27,6 +29,7 @@ public class MediaDeletionService {
     private final DeletedMediaTombstoneRepository deletedMediaTombstoneRepository;
     private final StorageObjectRepository storageObjectRepository;
     private final StorageCleanupRepository storageCleanupRepository;
+    private final QuotaService quotaService;
     private final S3Properties s3Properties;
 
     /**
@@ -34,6 +37,18 @@ public class MediaDeletionService {
      */
     public void deleteMediaEntity(
             StorageObjectEntity entity, Instant now, boolean enqueuePerMediaObjectDeletes) {
+        deleteMediaEntity(entity, now, enqueuePerMediaObjectDeletes, QuotaLedgerReason.MEDIA_DELETE);
+    }
+
+    /**
+     * Records a media tombstone and cascades deletion or upload abortion for {@code entity},
+     * reclaiming or releasing quota under {@code reclaimReason}.
+     */
+    public void deleteMediaEntity(
+            StorageObjectEntity entity,
+            Instant now,
+            boolean enqueuePerMediaObjectDeletes,
+            QuotaLedgerReason reclaimReason) {
         UUID mediaId = entity.getMediaId();
         deletedMediaTombstoneRepository.insertIgnore(mediaId, entity.getGroupId());
 
@@ -41,6 +56,15 @@ public class MediaDeletionService {
         if (status == StorageObjectStatus.COMMITTED) {
             if (storageObjectRepository.markDeletedByMediaId(mediaId) == 1
                     && enqueuePerMediaObjectDeletes) {
+                long rawBytes = entity.getActualSize() != null ? entity.getActualSize() : 0L;
+                quotaService.reclaimOnMediaDelete(
+                        entity.getGroupId(),
+                        mediaId,
+                        entity.getUploadId(),
+                        rawBytes,
+                        entity.getProcessedSizeBytes(),
+                        reclaimReason,
+                        now);
                 storageCleanupRepository.save(StorageCleanupEntity.deleteObject(entity, now));
                 enqueueDeletePrefix(
                         s3Properties.processedBucket(),
@@ -53,6 +77,10 @@ public class MediaDeletionService {
                     List.of(StorageObjectStatus.ALLOCATING, StorageObjectStatus.PENDING),
                     StorageObjectStatus.ABORTED);
             if (aborted == 1) {
+                if (enqueuePerMediaObjectDeletes) {
+                    quotaService.releaseReserved(
+                            entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
+                }
                 storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));
             }
         } else if (status == StorageObjectStatus.COMMITTING) {
