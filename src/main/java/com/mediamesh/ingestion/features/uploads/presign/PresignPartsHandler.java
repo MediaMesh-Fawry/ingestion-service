@@ -36,7 +36,7 @@ public class PresignPartsHandler {
     public PresignPartsResponse handle(UUID uploadId, UUID userId, PresignPartsRequest request) {
         List<ValidatedSpec> validated = validateSpecs(request.parts());
 
-        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId);
         Instant now = Instant.now();
         uploadLifecycleService.requireUploadAcceptingParts(entity, now);
 

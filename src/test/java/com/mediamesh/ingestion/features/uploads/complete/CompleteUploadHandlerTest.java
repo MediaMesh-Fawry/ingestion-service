@@ -19,6 +19,8 @@ import com.mediamesh.ingestion.common.config.S3Properties;
 import com.mediamesh.ingestion.messaging.EventPublisher;
 import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
 import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
+import com.mediamesh.ingestion.storage.policy.AccessChecker;
+import com.mediamesh.ingestion.storage.policy.AllowAllAccessChecker;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
@@ -79,8 +81,9 @@ class CompleteUploadHandlerTest {
 
     private final TombstoneChecker tombstoneChecker = new TombstoneChecker(
             mediaTombstoneRepo, libraryTombstoneRepo, groupTombstoneRepo);
+    private final AccessChecker accessChecker = new AllowAllAccessChecker();
     private final UploadLifecycleService lifecycleService = new UploadLifecycleService(
-            objectRepo, cleanupRepo, tombstoneChecker, eventPublisher, s3Properties, txTemplate);
+            objectRepo, cleanupRepo, tombstoneChecker, accessChecker, eventPublisher, s3Properties, txTemplate);
 
     private final CompleteUploadHandler handler = new CompleteUploadHandler(
             lifecycleService,
@@ -194,7 +197,7 @@ class CompleteUploadHandlerTest {
                 Duration.ofMinutes(20), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofDays(7),
                 5_497_558_138_880L, 65_536);
         UploadLifecycleService flagOffLifecycle = new UploadLifecycleService(
-                objectRepo, cleanupRepo, tombstoneChecker, eventPublisher, flagOff, txTemplate);
+                objectRepo, cleanupRepo, tombstoneChecker, accessChecker, eventPublisher, flagOff, txTemplate);
         CompleteUploadHandler flagOffHandler = new CompleteUploadHandler(
                 flagOffLifecycle,
                 storageProvider,

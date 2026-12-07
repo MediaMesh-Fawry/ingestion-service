@@ -25,6 +25,8 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.CompletedPartSpec;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
+import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -82,6 +84,12 @@ class CleanupWorkerIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private LocalGroupMembershipRepository membershipRepository;
+
+    @Autowired
+    private LocalLibraryRepository libraryRepository;
+
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
     @Test
@@ -108,8 +116,12 @@ class CleanupWorkerIntegrationTest {
 
     @Test
     void expireStaleUploadsMarksExpiredAndDrainsMultipartFromRustFs() {
-        InitUploadResponse allocated = initHandler.handle(UUID.randomUUID(), new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "stale.mp4", null, "video/mp4", 8L * MIB));
+        UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
+        InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
+                groupId, libraryId, "stale.mp4", null, "video/mp4", 8L * MIB));
 
         StorageObjectEntity entity = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
         assertThat(objectStorageProvider.listMultipartUploads(entity.getBucket(), entity.getObjectKey()))
@@ -136,8 +148,11 @@ class CleanupWorkerIntegrationTest {
         // Case A: valid MP4 completed in S3, stuck in COMMITTING -> should recover to
         // COMMITTED
         UUID okUserId = UUID.randomUUID();
+        UUID okGroupId = UUID.randomUUID();
+        UUID okLibraryId = UUID.randomUUID();
+        grantUploadAccess(okUserId, okGroupId, okLibraryId);
         InitUploadResponse completedInS3 = initHandler.handle(okUserId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "stuck-ok.mp4", null, "video/mp4", 8L * MIB));
+                okGroupId, okLibraryId, "stuck-ok.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x44);
         String validCrc = Crc32cTestHelper.computeBase64(validMp4);
         PresignPartsResponse okPresign = presignPartsHandler.handle(
@@ -165,8 +180,11 @@ class CleanupWorkerIntegrationTest {
         // Case B: spoofed non-MP4 bytes completed in S3, stuck in COMMITTING -> FAILED
         // + DELETE_OBJECT
         UUID spoofedUserId = UUID.randomUUID();
+        UUID spoofedGroupId = UUID.randomUUID();
+        UUID spoofedLibraryId = UUID.randomUUID();
+        grantUploadAccess(spoofedUserId, spoofedGroupId, spoofedLibraryId);
         InitUploadResponse spoofedInS3 = initHandler.handle(spoofedUserId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "stuck-spoofed.mp4", null, "video/mp4", 8L * MIB));
+                spoofedGroupId, spoofedLibraryId, "stuck-spoofed.mp4", null, "video/mp4", 8L * MIB));
         byte[] spoofedBytes = filledBytes(8 * MIB, (byte) 0x55);
         String spoofedCrc = Crc32cTestHelper.computeBase64(spoofedBytes);
         PresignPartsResponse spoofedPresign = presignPartsHandler.handle(
@@ -193,8 +211,12 @@ class CleanupWorkerIntegrationTest {
 
         // Case C: missing in S3, stuck in COMMITTING -> should transition to FAILED +
         // enqueue ABORT_MP
-        InitUploadResponse missingInS3 = initHandler.handle(UUID.randomUUID(), new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "stuck-missing.mp4", null, "video/mp4", 8L * MIB));
+        UUID missingUserId = UUID.randomUUID();
+        UUID missingGroupId = UUID.randomUUID();
+        UUID missingLibraryId = UUID.randomUUID();
+        grantUploadAccess(missingUserId, missingGroupId, missingLibraryId);
+        InitUploadResponse missingInS3 = initHandler.handle(missingUserId, new InitUploadRequest(
+                missingGroupId, missingLibraryId, "stuck-missing.mp4", null, "video/mp4", 8L * MIB));
         StorageObjectEntity missingEntity = storageObjectRepository.findById(missingInS3.uploadId()).orElseThrow();
 
         jdbcTemplate.update(
@@ -232,8 +254,11 @@ class CleanupWorkerIntegrationTest {
     @Test
     void recoverStuckCommitsMarksTombstonedUploadFailedWithoutEmittingEvent() throws Exception {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "stuck-tombstoned.mp4", null, "video/mp4", 8L * MIB));
+                groupId, libraryId, "stuck-tombstoned.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x45);
         String crc = Crc32cTestHelper.computeBase64(validMp4);
         PresignPartsResponse signed = presignPartsHandler.handle(
@@ -276,6 +301,7 @@ class CleanupWorkerIntegrationTest {
         UUID userId = UUID.randomUUID();
         UUID groupId = UUID.randomUUID();
         UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse stuck = initHandler.handle(userId, new InitUploadRequest(
                 groupId, libraryId, "stuck-lib-tombstoned.mp4", null, "video/mp4", 8L * MIB));
         byte[] validMp4 = mp4Bytes(8 * MIB, (byte) 0x46);
@@ -330,6 +356,12 @@ class CleanupWorkerIntegrationTest {
         StorageCleanupEntity reloaded = storageCleanupRepository.findById(failingTask.getId()).orElseThrow();
         assertThat(reloaded.getAttempts()).isEqualTo(1);
         assertThat(reloaded.getRunAfter()).isAfter(Instant.now().plusSeconds(10));
+    }
+
+    private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {
+        Instant now = Instant.now();
+        membershipRepository.upsertActive(groupId, userId, now, now);
+        libraryRepository.upsertActive(libraryId, groupId, now, now);
     }
 
     private void putPresigned(String url, byte[] bytes, String crc32c) throws Exception {

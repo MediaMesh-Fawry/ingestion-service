@@ -10,6 +10,7 @@ import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
+import com.mediamesh.ingestion.storage.policy.AccessChecker;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier.VerifiedObject;
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +30,7 @@ public class UploadLifecycleService {
     private final StorageObjectRepository storageObjectRepository;
     private final StorageCleanupRepository storageCleanupRepository;
     private final TombstoneChecker tombstoneChecker;
+    private final AccessChecker accessChecker;
     private final EventPublisher eventPublisher;
     private final S3Properties s3Properties;
     private final TransactionTemplate transactionTemplate;
@@ -48,6 +50,18 @@ public class UploadLifecycleService {
         StorageObjectEntity entity = requireUpload(uploadId);
         if (!entity.getUserId().equals(userId)) {
             throw ApiException.forbidden("Upload does not belong to the requesting user");
+        }
+        return entity;
+    }
+
+    /**
+     * Loads an upload session by ID, ensures the requesting user owns it, and verifies
+     * the user is still an active member of the target group, failing closed with {@code 403}.
+     */
+    public StorageObjectEntity requireOwnedActiveMemberUpload(UUID uploadId, UUID userId) {
+        StorageObjectEntity entity = requireOwnedUpload(uploadId, userId);
+        if (!accessChecker.isActiveGroupMember(userId, entity.getGroupId())) {
+            throw ApiException.forbidden("User is no longer an active member of this group");
         }
         return entity;
     }

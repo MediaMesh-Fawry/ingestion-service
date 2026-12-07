@@ -31,6 +31,8 @@ import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.ObjectMetadata;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.PresignedPartUrl;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
+import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner.PartChecksum;
 import java.time.Instant;
@@ -79,12 +81,21 @@ class FullObjectChecksumIntegrationTest {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private LocalGroupMembershipRepository membershipRepository;
+
+    @Autowired
+    private LocalLibraryRepository libraryRepository;
+
     @MockitoBean
     private ObjectStorageProvider objectStorageProvider;
 
     @Test
     void fullObjectChecksumEnabledCommitsWithOmittedPartsListAndPersistsVerifiedChecksum() {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         byte[] p1 = filledBytes(8 * MIB, (byte) 0x11);
         byte[] p2 = filledBytes(4 * MIB, (byte) 0x22);
         String crc1 = Crc32cTestHelper.computeBase64(p1);
@@ -101,7 +112,7 @@ class FullObjectChecksumIntegrationTest {
                         Instant.now().plusSeconds(600)));
 
         InitUploadResponse init = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "movie.mp4", "Movie", "video/mp4", 12L * MIB));
+                groupId, libraryId, "movie.mp4", "Movie", "video/mp4", 12L * MIB));
 
         presignPartsHandler.handle(init.uploadId(), userId, new PresignPartsRequest(List.of(
                 new PartPresignSpec(1, crc1),
@@ -133,6 +144,9 @@ class FullObjectChecksumIntegrationTest {
     @Test
     void fullObjectChecksumEnabledRejectsWrongComposite() {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         byte[] p1 = filledBytes(8 * MIB, (byte) 0x33);
         String crc1 = Crc32cTestHelper.computeBase64(p1);
         String wrongCrc = Crc32cTestHelper.computeBase64(new byte[] {9, 8, 7, 6});
@@ -140,7 +154,7 @@ class FullObjectChecksumIntegrationTest {
         when(objectStorageProvider.createMultipart(anyString(), anyString(), anyString())).thenReturn("mp-full-2");
 
         InitUploadResponse init = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "clip.mp4", "Clip", "video/mp4", 8L * MIB));
+                groupId, libraryId, "clip.mp4", "Clip", "video/mp4", 8L * MIB));
         StorageObjectEntity entity = storageObjectRepository.findById(init.uploadId()).orElseThrow();
 
         when(objectStorageProvider.listParts(entity.getBucket(), entity.getObjectKey(), "mp-full-2"))
@@ -175,6 +189,12 @@ class FullObjectChecksumIntegrationTest {
         presignInflightLimiter.release(uploadId);
         presignInflightLimiter.release(uploadId);
         assertThat(redisTemplate.hasKey(key)).isFalse();
+    }
+
+    private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {
+        Instant now = Instant.now();
+        membershipRepository.upsertActive(groupId, userId, now, now);
+        libraryRepository.upsertActive(libraryId, groupId, now, now);
     }
 
     private static byte[] filledBytes(int length, byte value) {

@@ -1,29 +1,33 @@
 package com.mediamesh.ingestion.messaging.handlers;
 
 import com.mediamesh.ingestion.common.config.S3Properties;
+import com.mediamesh.ingestion.messaging.EventEnvelopeParser.ParsedEvent;
 import com.mediamesh.ingestion.messaging.EventPayloadReader;
 import com.mediamesh.ingestion.storage.PartGeometry;
 import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.JsonNode;
 
 /**
- * Handles {@code GROUP_DELETED} events by recording a group tombstone, cascading
- * per-media tombstones/DB transitions/multipart aborts, and enqueueing group-wide
- * {@code DELETE_PREFIX} sweeps.
+ * Handles {@code GROUP_DELETED} events by soft-deleting local read-models, recording a group
+ * tombstone, cascading per-media tombstones/DB transitions/multipart aborts, and enqueueing
+ * group-wide {@code DELETE_PREFIX} sweeps.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class GroupDeletedEventHandler implements MediaLifecycleEventHandler {
+public class GroupDeletedEventHandler implements IdentityGroupEventHandler {
 
+    private final LocalGroupMembershipRepository membershipRepository;
+    private final LocalLibraryRepository libraryRepository;
     private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
     private final StorageObjectRepository storageObjectRepository;
     private final MediaDeletionService mediaDeletionService;
@@ -35,10 +39,11 @@ public class GroupDeletedEventHandler implements MediaLifecycleEventHandler {
     }
 
     @Override
-    public void handle(JsonNode payload) {
-        UUID groupId = EventPayloadReader.requireUuid(payload, "groupId");
-        Instant now = Instant.now();
+    public void handle(ParsedEvent event, Instant now) {
+        UUID groupId = EventPayloadReader.requireUuid(event.payload(), "groupId");
 
+        membershipRepository.softDeleteAllByGroupId(groupId, event.occurredAt(), now);
+        libraryRepository.softDeleteAllByGroupId(groupId, event.occurredAt(), now);
         deletedGroupTombstoneRepository.insertIgnore(groupId);
 
         List<StorageObjectEntity> objects = storageObjectRepository.findByGroupId(groupId);

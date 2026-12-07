@@ -12,12 +12,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.mediamesh.ingestion.TestcontainersConfiguration;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
 import com.mediamesh.ingestion.security.IdentityHeaderResolver;
+import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner.PartChecksum;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -49,6 +52,12 @@ class UploadApiIntegrationTest {
 
     @Autowired
     private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
+    private LocalGroupMembershipRepository membershipRepository;
+
+    @Autowired
+    private LocalLibraryRepository libraryRepository;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -147,7 +156,11 @@ class UploadApiIntegrationTest {
 
     @Test
     void fullHttpUploadLifecycleInitPresignedPutPartsCompleteAndDelete() throws Exception {
-        String userId = UUID.randomUUID().toString();
+        UUID userUuid = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupId, libraryId);
+        String userId = userUuid.toString();
         String initBody = """
                 {
                   "groupId": "%s",
@@ -157,7 +170,7 @@ class UploadApiIntegrationTest {
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 12L * MIB);
+                """.formatted(groupId, libraryId, 12L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
@@ -218,7 +231,11 @@ class UploadApiIntegrationTest {
 
     @Test
     void abortUploadReturns200AndSubsequentPartsRequestReturns410() throws Exception {
-        String userId = UUID.randomUUID().toString();
+        UUID userUuid = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupId, libraryId);
+        String userId = userUuid.toString();
         String initBody = """
                 {
                   "groupId": "%s",
@@ -227,7 +244,7 @@ class UploadApiIntegrationTest {
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 8L * MIB);
+                """.formatted(groupId, libraryId, 8L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
@@ -253,11 +270,15 @@ class UploadApiIntegrationTest {
 
     @Test
     void initUploadDeduplicatesSameKeyAndRejectsPayloadMismatch() throws Exception {
-        String userId = UUID.randomUUID().toString();
-        String otherUserId = UUID.randomUUID().toString();
+        UUID userUuid = UUID.randomUUID();
+        UUID otherUserUuid = UUID.randomUUID();
+        String userId = userUuid.toString();
+        String otherUserId = otherUserUuid.toString();
         String idempotencyKey = "init-" + UUID.randomUUID();
         UUID groupId = UUID.randomUUID();
         UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupId, libraryId);
+        grantUploadAccess(otherUserUuid, groupId, libraryId);
 
         String body = """
                 {
@@ -323,7 +344,11 @@ class UploadApiIntegrationTest {
 
     @Test
     void completeUploadReplaysCachedResponseWithSameIdempotencyKey() throws Exception {
-        String userId = UUID.randomUUID().toString();
+        UUID userUuid = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupId, libraryId);
+        String userId = userUuid.toString();
         String initBody = """
                 {
                   "groupId": "%s",
@@ -332,7 +357,7 @@ class UploadApiIntegrationTest {
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 2L * MIB);
+                """.formatted(groupId, libraryId, 2L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
@@ -385,7 +410,11 @@ class UploadApiIntegrationTest {
 
     @Test
     void uploadStatusReflectsUploadedAndMissingPartsAndTerminalStates() throws Exception {
-        String userId = UUID.randomUUID().toString();
+        UUID userUuid = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userUuid, groupId, libraryId);
+        String userId = userUuid.toString();
         String otherUserId = UUID.randomUUID().toString();
 
         mockMvc.perform(get("/api/v1/uploads/{uploadId}/status", UUID.randomUUID()))
@@ -405,7 +434,7 @@ class UploadApiIntegrationTest {
                   "contentType": "video/mp4",
                   "fileSizeBytes": %d
                 }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), 12L * MIB);
+                """.formatted(groupId, libraryId, 12L * MIB);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId)
@@ -472,6 +501,12 @@ class UploadApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PROCESSING"))
                 .andExpect(jsonPath("$.uploadedParts").isEmpty())
                 .andExpect(jsonPath("$.missingPartNumbers").isEmpty());
+    }
+
+    private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {
+        Instant now = Instant.now();
+        membershipRepository.upsertActive(groupId, userId, now, now);
+        libraryRepository.upsertActive(libraryId, groupId, now, now);
     }
 
     private PresignedPart presignPart(String userId, String uploadId, int partNumber, String crc32c) throws Exception {

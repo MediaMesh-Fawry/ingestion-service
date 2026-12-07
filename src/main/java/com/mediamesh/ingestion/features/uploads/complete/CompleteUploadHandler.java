@@ -43,7 +43,7 @@ public class CompleteUploadHandler {
     public CompleteUploadResponse handle(UUID uploadId, UUID userId, CompleteUploadRequest request) {
         String expectedChecksum = Crc32cCombiner.requireValidBase64(
                 request.expectedChecksum(), "expectedChecksum");
-        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId);
 
         Instant now = Instant.now();
         ClaimOutcome claimOutcome = uploadLifecycleService.claimForCommit(entity, expectedChecksum, now);

@@ -33,6 +33,8 @@ import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
+import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
+import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner;
 import com.mediamesh.ingestion.storage.verification.Crc32cCombiner.PartChecksum;
 import java.net.URI;
@@ -104,6 +106,12 @@ class UploadSlicesIntegrationTest {
     private ObjectStorageProvider objectStorageProvider;
 
     @Autowired
+    private LocalGroupMembershipRepository membershipRepository;
+
+    @Autowired
+    private LocalLibraryRepository libraryRepository;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
@@ -113,6 +121,7 @@ class UploadSlicesIntegrationTest {
         UUID userId = UUID.randomUUID();
         UUID groupId = UUID.randomUUID();
         UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
 
         byte[] part1 = mp4Bytes(8 * MIB, (byte) 0x1A);
         byte[] part2 = filledBytes(4 * MIB, (byte) 0x2B);
@@ -192,8 +201,11 @@ class UploadSlicesIntegrationTest {
     @Test
     void completeWithMissingPartIsNonDestructiveAndAllowsResume() throws Exception {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "resumable.mp4", null, "video/mp4", 12L * MIB));
+                groupId, libraryId, "resumable.mp4", null, "video/mp4", 12L * MIB));
 
         byte[] part1 = mp4Bytes(8 * MIB, (byte) 0x55);
         byte[] part2 = filledBytes(4 * MIB, (byte) 0x66);
@@ -232,8 +244,11 @@ class UploadSlicesIntegrationTest {
     @Test
     void completeWithSpoofedMediaHeaderFailsAndEnqueuesDeleteObject() throws Exception {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "spoofed.mp4", null, "video/mp4", 8L * MIB));
+                groupId, libraryId, "spoofed.mp4", null, "video/mp4", 8L * MIB));
 
         byte[] htmlPayload = filledBytes(8 * MIB, (byte) ' ');
         byte[] htmlHeader = "<html><body>not a video</body></html>".getBytes(StandardCharsets.UTF_8);
@@ -263,8 +278,11 @@ class UploadSlicesIntegrationTest {
     @Test
     void completeExpiredUploadReturnsGone() {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "expired.mp4", null, "video/mp4", 8L * MIB));
+                groupId, libraryId, "expired.mp4", null, "video/mp4", 8L * MIB));
 
         jdbcTemplate.update(
                 "UPDATE storage_objects SET expires_at = ? WHERE upload_id = ?",
@@ -284,8 +302,11 @@ class UploadSlicesIntegrationTest {
     @Test
     void doubleAbortIsIdempotentWithSingleCleanupRow() {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "abort.mp4", null, "video/mp4", 8L * MIB));
+                groupId, libraryId, "abort.mp4", null, "video/mp4", 8L * MIB));
 
         StorageObjectEntity entity = storageObjectRepository.findById(allocated.uploadId()).orElseThrow();
         abortHandler.handle(allocated.uploadId(), userId);
@@ -301,8 +322,11 @@ class UploadSlicesIntegrationTest {
     @Test
     void concurrentCompleteAllowsOnlyOneWinner() throws Exception {
         UUID userId = UUID.randomUUID();
+        UUID groupId = UUID.randomUUID();
+        UUID libraryId = UUID.randomUUID();
+        grantUploadAccess(userId, groupId, libraryId);
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
-                UUID.randomUUID(), UUID.randomUUID(), "race.mp4", null, "video/mp4", 8L * MIB));
+                groupId, libraryId, "race.mp4", null, "video/mp4", 8L * MIB));
 
         byte[] bytes = mp4Bytes(8 * MIB, (byte) 0x77);
         String crc = Crc32cTestHelper.computeBase64(bytes);
@@ -350,7 +374,9 @@ class UploadSlicesIntegrationTest {
         UUID deletedGroupId = UUID.randomUUID();
         UUID deletedLibraryId = UUID.randomUUID();
         UUID activeGroupId = UUID.randomUUID();
+        UUID doomedLibraryId = UUID.randomUUID();
 
+        grantUploadAccess(userId, activeGroupId, doomedLibraryId);
         deletedGroupTombstoneRepository.insertIgnore(deletedGroupId);
         deletedLibraryTombstoneRepository.insertIgnore(deletedLibraryId, activeGroupId);
 
@@ -358,16 +384,15 @@ class UploadSlicesIntegrationTest {
                 deletedGroupId, UUID.randomUUID(), "a.mp4", null, "video/mp4", 8L * MIB)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
-                .isEqualTo(ErrorCode.GONE);
+                .isEqualTo(ErrorCode.FORBIDDEN);
 
         assertThatThrownBy(() -> initHandler.handle(userId, new InitUploadRequest(
                 activeGroupId, deletedLibraryId, "b.mp4", null, "video/mp4", 8L * MIB)))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
-                .isEqualTo(ErrorCode.GONE);
+                .isEqualTo(ErrorCode.FORBIDDEN);
 
         // Start upload in an active library, then tombstone the library before complete
-        UUID doomedLibraryId = UUID.randomUUID();
         InitUploadResponse allocated = initHandler.handle(userId, new InitUploadRequest(
                 activeGroupId, doomedLibraryId, "c.mp4", null, "video/mp4", 8L * MIB));
         deletedLibraryTombstoneRepository.insertIgnore(doomedLibraryId, activeGroupId);
@@ -381,6 +406,12 @@ class UploadSlicesIntegrationTest {
 
         assertThat(storageObjectRepository.findById(allocated.uploadId()).orElseThrow().getStatus())
                 .isEqualTo(StorageObjectStatus.ABORTED);
+    }
+
+    private void grantUploadAccess(UUID userId, UUID groupId, UUID libraryId) {
+        Instant now = Instant.now();
+        membershipRepository.upsertActive(groupId, userId, now, now);
+        libraryRepository.upsertActive(libraryId, groupId, now, now);
     }
 
     private void putPresigned(PresignedPartDto part, byte[] bytes) throws Exception {

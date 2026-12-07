@@ -1,12 +1,10 @@
 package com.mediamesh.ingestion.storage.policy;
 
 import java.util.UUID;
-import org.springframework.stereotype.Component;
 
 /**
- * Permissive default {@link AccessChecker} stub used until ACL/membership checks are integrated.
+ * Permissive {@link AccessChecker} test double for unit tests that do not exercise authorization.
  */
-@Component
 public class AllowAllAccessChecker implements AccessChecker {
 
     @Override

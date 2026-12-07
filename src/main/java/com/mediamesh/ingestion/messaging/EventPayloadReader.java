@@ -1,5 +1,7 @@
 package com.mediamesh.ingestion.messaging;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.UUID;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import tools.jackson.databind.JsonNode;
@@ -75,5 +77,14 @@ public final class EventPayloadReader {
             throw new AmqpRejectAndDontRequeueException("Field '" + field + "' must be >= 0, got " + value);
         }
         return value;
+    }
+
+    public static Instant requireInstant(JsonNode node, String field) {
+        String text = requireText(node, field);
+        try {
+            return Instant.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new AmqpRejectAndDontRequeueException("Invalid timestamp for field '" + field + "': " + text, ex);
+        }
     }
 }

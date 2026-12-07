@@ -23,7 +23,7 @@ public class GetUploadPartsHandler {
 
     public PartsBatchResponse handle(
             UUID uploadId, UUID userId, Integer partNumberMarker, int maxParts) {
-        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId);
 
         Instant now = Instant.now();
         uploadLifecycleService.requireUploadAcceptingParts(entity, now);
