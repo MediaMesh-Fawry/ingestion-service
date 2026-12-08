@@ -48,4 +48,25 @@ public class TombstoneChecker {
         return isMediaOrGroupDeleted(mediaId, groupId)
                 || deletedLibraryTombstoneRepository.existsById(libraryId);
     }
+
+    /**
+     * Records a media tombstone idempotently.
+     */
+    public void recordMediaTombstone(UUID mediaId, UUID groupId) {
+        deletedMediaTombstoneRepository.insertIgnore(mediaId, groupId);
+    }
+
+    /**
+     * Records a library tombstone idempotently.
+     */
+    public void recordLibraryTombstone(UUID libraryId, UUID groupId) {
+        deletedLibraryTombstoneRepository.insertIgnore(libraryId, groupId);
+    }
+
+    /**
+     * Records a group tombstone idempotently.
+     */
+    public void recordGroupTombstone(UUID groupId) {
+        deletedGroupTombstoneRepository.insertIgnore(groupId);
+    }
 }

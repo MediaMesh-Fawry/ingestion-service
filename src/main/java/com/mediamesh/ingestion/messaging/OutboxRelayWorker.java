@@ -1,12 +1,12 @@
 package com.mediamesh.ingestion.messaging;
 
 import com.mediamesh.ingestion.common.config.OutboxProperties;
+import com.mediamesh.ingestion.common.util.RetryUtils;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventEntity;
 import com.mediamesh.ingestion.messaging.persistence.OutboxEventRepository;
 import com.rabbitmq.client.AlreadyClosedException;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -38,8 +38,6 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 @EnableConfigurationProperties(OutboxProperties.class)
 public class OutboxRelayWorker {
-
-    private static final int MAX_ERROR_LENGTH = 1000;
 
     private final OutboxEventRepository outboxEventRepository;
     private final RabbitTemplate rabbitTemplate;
@@ -168,23 +166,15 @@ public class OutboxRelayWorker {
                 event.getRoutingKey(),
                 event.getAttempts() + 1,
                 ex);
-        String error = ex.getMessage() != null && !ex.getMessage().isBlank()
-                ? ex.getClass().getSimpleName() + ": " + ex.getMessage()
-                : ex.getClass().getName();
-        recordFailureMessage(event, error);
+        recordFailureMessage(event, RetryUtils.formatError(ex));
     }
 
     private void recordFailureMessage(OutboxEventEntity event, String error) {
         int nextAttempts = event.getAttempts() + 1;
-        Instant nextRetryAt = Instant.now().plus(computeBackoff(nextAttempts));
+        Instant nextRetryAt = Instant.now().plus(RetryUtils.computeExponentialBackoff(
+                nextAttempts, properties.baseBackoff(), properties.maxBackoff()));
         outboxEventRepository.recordFailure(
-                event.getEventId(), truncateError(error), nextRetryAt, properties.maxAttempts());
-    }
-
-    private Duration computeBackoff(int attempts) {
-        long multiplier = 1L << Math.min(Math.max(attempts - 1, 0), 10);
-        Duration candidate = properties.baseBackoff().multipliedBy(multiplier);
-        return candidate.compareTo(properties.maxBackoff()) > 0 ? properties.maxBackoff() : candidate;
+                event.getEventId(), RetryUtils.truncateError(error), nextRetryAt, properties.maxAttempts());
     }
 
     private static boolean isBrokerUnavailable(Throwable ex) {
@@ -200,9 +190,5 @@ public class OutboxRelayWorker {
             current = current.getCause();
         }
         return false;
-    }
-
-    private static String truncateError(String error) {
-        return error.length() <= MAX_ERROR_LENGTH ? error : error.substring(0, MAX_ERROR_LENGTH);
     }
 }

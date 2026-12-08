@@ -1,11 +1,9 @@
 package com.mediamesh.ingestion.features.uploads.status;
 
-import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.features.uploads.parts.PartsBatchResponse.UploadedPartDto;
 import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
-import com.mediamesh.ingestion.storage.policy.AccessChecker;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
 import java.time.Instant;
@@ -26,15 +24,10 @@ import org.springframework.stereotype.Service;
 public class GetUploadStatusHandler {
 
     private final UploadLifecycleService uploadLifecycleService;
-    private final AccessChecker accessChecker;
     private final ObjectStorageProvider objectStorageProvider;
 
     public UploadStatusResponse handle(UUID uploadId, UUID userId, boolean includeParts) {
-        StorageObjectEntity entity = uploadLifecycleService.requireOwnedUpload(uploadId, userId);
-
-        if (!accessChecker.isActiveGroupMember(userId, entity.getGroupId())) {
-            throw ApiException.forbidden("User is no longer an active member of the target group");
-        }
+        StorageObjectEntity entity = uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId);
 
         Instant now = Instant.now();
         StorageObjectStatus dbStatus = entity.getStatus();

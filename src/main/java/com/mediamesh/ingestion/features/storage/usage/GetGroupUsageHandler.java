@@ -31,6 +31,11 @@ public class GetGroupUsageHandler {
         }
 
         GroupStorageQuotaEntity quota = groupStorageQuotaRepository.findById(groupId).orElse(null);
+        // return default quota values if no quota record exists for this group, which
+        // is expected for new groups
+        // i do not do side effects here because
+        // this is a read-only operation and we don't want to create a quota record
+        // unnecessarily.
         long quotaBytes = quota != null ? quota.getQuotaBytes() : quotaProperties.defaultBytes();
         long rawUsedBytes = quota != null ? quota.getRawUsedBytes() : 0L;
         long processedUsedBytes = quota != null ? quota.getProcessedUsedBytes() : 0L;

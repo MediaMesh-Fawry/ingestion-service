@@ -262,7 +262,8 @@ class IdentityGroupEventConsumerIntegrationTest {
             assertThat(zeroedQuota.getReservedBytes()).isZero();
             assertThat(zeroedQuota.getRawUsedBytes()).isZero();
             assertThat(zeroedQuota.getProcessedUsedBytes()).isZero();
-            assertThat(quotaLedgerRepository.findByGroupIdOrderByCreatedAtAsc(groupA))
+            assertThat(quotaLedgerRepository.findAll().stream()
+                    .filter(l -> l.getGroupId().equals(groupA)))
                     .anyMatch(l -> l.getReason() == QuotaLedgerReason.GROUP_DELETE);
         });
     }

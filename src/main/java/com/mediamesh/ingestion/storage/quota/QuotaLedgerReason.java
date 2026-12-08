@@ -10,6 +10,5 @@ public enum QuotaLedgerReason {
     DERIVED_SET,
     MEDIA_DELETE,
     LIBRARY_DELETE,
-    GROUP_DELETE,
-    ADMIN_ADJUST
+    GROUP_DELETE
 }

@@ -93,7 +93,7 @@ class StoragePersistenceTest {
                 status -> storageObjectRepository.markDeletedByMediaId(mediaId));
         assertThat(secondDelete).isZero();
 
-        StorageObjectEntity finalRow = storageObjectRepository.findByMediaId(mediaId).orElseThrow();
+        StorageObjectEntity finalRow = storageObjectRepository.findById(uploadId).orElseThrow();
         assertThat(finalRow.getStatus()).isEqualTo(StorageObjectStatus.DELETED);
         assertThat(finalRow.getProviderUploadId()).isEqualTo("mp-123");
         assertThat(finalRow.getActualSize()).isEqualTo(12_582_912L);

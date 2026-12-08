@@ -282,7 +282,9 @@ class QuotaServiceIntegrationTest {
         cleanupWorker.expireStaleUploads();
         assertThat(quotaRepository.findById(groupId).orElseThrow().getReservedBytes()).isZero();
 
-        List<QuotaLedgerEntity> ledger = ledgerRepository.findByGroupIdOrderByCreatedAtAsc(groupId);
+        List<QuotaLedgerEntity> ledger = ledgerRepository.findAll().stream()
+                .filter(l -> l.getGroupId().equals(groupId))
+                .toList();
         assertThat(ledger).extracting(QuotaLedgerEntity::getIdempotencyKey).containsExactlyInAnyOrder(
                 "reserve:" + upload1.uploadId(),
                 "commit:" + upload1.uploadId(),
@@ -329,7 +331,9 @@ class QuotaServiceIntegrationTest {
                         }
                         """.formatted(libraryId, groupId))), now);
         assertThat(quotaRepository.findById(groupId).orElseThrow().getReservedBytes()).isZero();
-        assertThat(ledgerRepository.findByGroupIdOrderByCreatedAtAsc(groupId))
+        assertThat(ledgerRepository.findAll().stream()
+                .filter(l -> l.getGroupId().equals(groupId))
+                .toList())
                 .extracting(QuotaLedgerEntity::getIdempotencyKey)
                 .contains("library_delete:" + libraryId + ":" + lazyUpload.uploadId());
 
@@ -372,7 +376,9 @@ class QuotaServiceIntegrationTest {
                         }
                         """.formatted(groupId))), now);
         assertThat(quotaRepository.findById(groupId).orElseThrow().getReservedBytes()).isZero();
-        assertThat(ledgerRepository.findByGroupIdOrderByCreatedAtAsc(groupId))
+        assertThat(ledgerRepository.findAll().stream()
+                .filter(l -> l.getGroupId().equals(groupId))
+                .toList())
                 .extracting(QuotaLedgerEntity::getIdempotencyKey)
                 .contains("group_delete:" + groupId, "reserve:" + groupDelUpload.uploadId());
     }

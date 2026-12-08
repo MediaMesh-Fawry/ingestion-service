@@ -5,7 +5,8 @@ import org.springframework.http.HttpStatus;
 import java.net.URI;
 
 /**
- * Canonical machine-readable error codes matching the OpenAPI {@code ProblemDetail.code} contract.
+ * Canonical machine-readable error codes matching the OpenAPI
+ * {@code ProblemDetail.code} contract.
  */
 public enum ErrorCode {
 

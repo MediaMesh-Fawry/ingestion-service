@@ -2,7 +2,7 @@ package com.mediamesh.ingestion.messaging.handlers;
 
 import com.mediamesh.ingestion.messaging.EventEnvelopeParser.ParsedEvent;
 import com.mediamesh.ingestion.messaging.EventPayloadReader;
-import com.mediamesh.ingestion.storage.persistence.DeletedLibraryTombstoneRepository;
+import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
 import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
@@ -14,8 +14,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * Handles {@code LIBRARY_DELETED} events by marking {@code local_libraries} deleted,
- * recording a library tombstone, and cascading per-media deletion across all media
+ * Handles {@code LIBRARY_DELETED} events by marking {@code local_libraries}
+ * deleted,
+ * recording a library tombstone, and cascading per-media deletion across all
+ * media
  * belonging to the library.
  */
 @Slf4j
@@ -24,7 +26,7 @@ import org.springframework.stereotype.Component;
 public class LibraryDeletedEventHandler implements LibraryEventHandler {
 
     private final LocalLibraryRepository libraryRepository;
-    private final DeletedLibraryTombstoneRepository deletedLibraryTombstoneRepository;
+    private final TombstoneChecker tombstoneChecker;
     private final StorageObjectRepository storageObjectRepository;
     private final MediaDeletionService mediaDeletionService;
 
@@ -39,11 +41,11 @@ public class LibraryDeletedEventHandler implements LibraryEventHandler {
         UUID groupId = EventPayloadReader.requireUuid(event.payload(), "groupId");
 
         libraryRepository.upsertDeleted(libraryId, groupId, event.occurredAt(), now);
-        deletedLibraryTombstoneRepository.insertIgnore(libraryId, groupId);
+        tombstoneChecker.recordLibraryTombstone(libraryId, groupId);
 
         List<StorageObjectEntity> objects = storageObjectRepository.findByLibraryId(libraryId);
         for (StorageObjectEntity entity : objects) {
-            mediaDeletionService.deleteMediaForLibrary(entity, libraryId, now);
+            mediaDeletionService.deleteMediaForLibrary(entity, now);
         }
         log.info(
                 "LIBRARY_DELETED cascaded libraryId={} groupId={} mediaCount={}",

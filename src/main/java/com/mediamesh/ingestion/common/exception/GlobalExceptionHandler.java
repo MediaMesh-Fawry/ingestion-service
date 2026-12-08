@@ -29,8 +29,10 @@ import java.util.Map;
 
 /**
  * Centralized {@link RestControllerAdvice} translating domain, validation,
- * request binding, and unexpected exceptions into RFC 7807 {@link ProblemDetail}
- * payloads ({@code application/problem+json}) correlated with {@code X-Correlation-Id}.
+ * request binding, and unexpected exceptions into RFC 7807
+ * {@link ProblemDetail}
+ * payloads ({@code application/problem+json}) correlated with
+ * {@code X-Correlation-Id}.
  */
 @Slf4j
 @RestControllerAdvice
@@ -87,8 +89,8 @@ public class GlobalExceptionHandler {
         ex.getParameterValidationResults().forEach(result -> {
             String paramName = result.getMethodParameter().getParameterName();
             String field = paramName != null ? paramName : "parameter";
-            result.getResolvableErrors().forEach(error ->
-                    details.add(new ValidationErrorDetail(field, error.getDefaultMessage())));
+            result.getResolvableErrors()
+                    .forEach(error -> details.add(new ValidationErrorDetail(field, error.getDefaultMessage())));
         });
         return buildResponse(ErrorCode.VALIDATION_ERROR, "One or more parameters are invalid.", details, request);
     }

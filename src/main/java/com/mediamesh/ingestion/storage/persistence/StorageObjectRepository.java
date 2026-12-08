@@ -21,8 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 public interface StorageObjectRepository extends JpaRepository<StorageObjectEntity, UUID> {
 
-    Optional<StorageObjectEntity> findByMediaId(UUID mediaId);
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM StorageObjectEntity s WHERE s.mediaId = :mediaId")
     Optional<StorageObjectEntity> findByMediaIdForUpdate(@Param("mediaId") UUID mediaId);

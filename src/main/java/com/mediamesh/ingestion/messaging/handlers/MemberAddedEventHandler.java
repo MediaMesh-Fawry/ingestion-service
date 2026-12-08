@@ -10,7 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * Handles {@code MEMBER_ADDED} events by upserting an active {@code local_group_memberships} row
+ * Handles {@code MEMBER_ADDED} events by upserting an active
+ * {@code local_group_memberships} row
  * with out-of-order timestamp protection.
  */
 @Slf4j

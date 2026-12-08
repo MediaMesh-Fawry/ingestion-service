@@ -2,7 +2,7 @@ package com.mediamesh.ingestion.storage.quota;
 
 import com.mediamesh.ingestion.common.config.QuotaProperties;
 import com.mediamesh.ingestion.common.exception.ApiException;
-import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +23,7 @@ public class QuotaService {
 
     private final GroupStorageQuotaRepository groupStorageQuotaRepository;
     private final QuotaLedgerRepository quotaLedgerRepository;
-    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
+    private final TombstoneChecker tombstoneChecker;
     private final QuotaProperties quotaProperties;
 
     /**
@@ -43,7 +43,7 @@ public class QuotaService {
     public void reserveAtomicQuota(UUID groupId, long declaredBytes, Instant now) {
         groupStorageQuotaRepository.insertDefaultIfAbsent(groupId, quotaProperties.defaultBytes(), now);
         groupStorageQuotaRepository.findByGroupIdForUpdate(groupId);
-        if (deletedGroupTombstoneRepository.existsById(groupId)) {
+        if (tombstoneChecker.isGroupDeleted(groupId)) {
             throw ApiException.gone("Group has been deleted");
         }
         int updated = groupStorageQuotaRepository.reserveIfWithinQuota(groupId, declaredBytes, now);
@@ -111,7 +111,7 @@ public class QuotaService {
         // Serialize with GROUP_DELETED (reclaimOnGroupDelete) via the quota row lock
         // so we never write a duplicate UPLOAD_RELEASE ledger entry after group_delete.
         groupStorageQuotaRepository.findByGroupIdForUpdate(groupId);
-        if (deletedGroupTombstoneRepository.existsById(groupId)) {
+        if (tombstoneChecker.isGroupDeleted(groupId)) {
             return;
         }
         int inserted = quotaLedgerRepository.insertIgnore(

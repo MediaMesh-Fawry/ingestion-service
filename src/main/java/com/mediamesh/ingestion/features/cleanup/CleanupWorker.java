@@ -3,6 +3,7 @@ package com.mediamesh.ingestion.features.cleanup;
 import com.mediamesh.ingestion.common.config.CleanupProperties;
 import com.mediamesh.ingestion.common.exception.ApiException;
 import com.mediamesh.ingestion.common.exception.ErrorCode;
+import com.mediamesh.ingestion.common.util.RetryUtils;
 import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService.CommitOutcome;
 import com.mediamesh.ingestion.storage.persistence.CleanupKind;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -40,7 +42,6 @@ public class CleanupWorker {
 
     private static final Duration BASE_BACKOFF = Duration.ofSeconds(30);
     private static final int DELETE_PREFIX_BATCH_SIZE = 1000;
-    private static final int MAX_ERROR_LENGTH = 1000;
 
     private final StorageCleanupRepository storageCleanupRepository;
     private final StorageObjectRepository storageObjectRepository;
@@ -58,7 +59,8 @@ public class CleanupWorker {
 
     /**
      * Claims due {@code storage_cleanup} rows with a lease, executes S3 cleanup
-     * outside DB transactions, and deletes succeeded rows or reschedules failures with exponential backoff.
+     * outside DB transactions, and deletes succeeded rows or reschedules failures
+     * with exponential backoff.
      */
     public int drainCleanupQueue() {
         Instant now = Instant.now();
@@ -73,16 +75,18 @@ public class CleanupWorker {
 
         int succeeded = 0;
         for (StorageCleanupEntity task : claimed) {
-            int[] attemptsHolder = { task.getAttempts() };
+            // use atomic holder to pass attempts by reference downStream
+            AtomicInteger attemptsHolder = new AtomicInteger(task.getAttempts());
             try {
                 executeCleanupTask(task, attemptsHolder);
                 storageCleanupRepository.deleteById(task.getId());
                 succeeded++;
             } catch (RuntimeException ex) {
-                int nextAttempts = attemptsHolder[0] + 1;
+                int nextAttempts = attemptsHolder.get() + 1;
                 int maxAttempts = Math.max(1, properties.maxAttempts());
-                String lastError = formatError(ex);
-                Duration backoff = computeBackoff(nextAttempts);
+                String lastError = RetryUtils.formatError(ex);
+                Duration backoff = RetryUtils.computeExponentialBackoff(
+                        nextAttempts, BASE_BACKOFF, properties.maxBackoff());
                 Instant nextRunAfter = Instant.now().plus(backoff);
                 storageCleanupRepository.recordFailure(task.getId(), lastError, nextRunAfter, maxAttempts);
                 if (nextAttempts >= maxAttempts) {
@@ -113,7 +117,8 @@ public class CleanupWorker {
     }
 
     /**
-     * Transitions expired {@code PENDING} uploads to {@code EXPIRED} and enqueues {@code ABORT_MP}.
+     * Transitions expired {@code PENDING} uploads to {@code EXPIRED} and enqueues
+     * {@code ABORT_MP}.
      */
     public int expireStaleUploads() {
         Instant now = Instant.now();
@@ -137,7 +142,8 @@ public class CleanupWorker {
     }
 
     /**
-     * Reconciles {@code COMMITTING} rows that exceeded {@code stuckCommitAfter} against S3 {@code headObject}.
+     * Reconciles {@code COMMITTING} rows that exceeded {@code stuckCommitAfter}
+     * against S3 {@code headObject}.
      */
     public int recoverStuckCommits() {
         Instant now = Instant.now();
@@ -207,7 +213,7 @@ public class CleanupWorker {
         return recovered;
     }
 
-    private void executeCleanupTask(StorageCleanupEntity task, int[] attemptsHolder) {
+    private void executeCleanupTask(StorageCleanupEntity task, AtomicInteger attemptsHolder) {
         switch (task.getKind()) {
             case ABORT_MP -> {
                 if (task.getProviderUploadId() != null && !task.getProviderUploadId().isBlank()) {
@@ -226,7 +232,7 @@ public class CleanupWorker {
         }
     }
 
-    private void executeDeletePrefix(StorageCleanupEntity task, int[] attemptsHolder) {
+    private void executeDeletePrefix(StorageCleanupEntity task, AtomicInteger attemptsHolder) {
         String cursor = task.getCursor();
         while (true) {
             DeletePrefixBatchResult batch = objectStorageProvider.deletePrefixBatch(
@@ -237,20 +243,7 @@ public class CleanupWorker {
             cursor = batch.nextContinuationToken();
             Instant extendedLease = Instant.now().plus(properties.leaseDuration());
             storageCleanupRepository.checkpointCursorAndExtendLease(task.getId(), cursor, extendedLease);
-            attemptsHolder[0] = 0;
+            attemptsHolder.set(0);
         }
-    }
-
-    private static String formatError(Throwable ex) {
-        String raw = ex.getMessage() != null && !ex.getMessage().isBlank()
-                ? ex.getClass().getSimpleName() + ": " + ex.getMessage()
-                : ex.getClass().getName();
-        return raw.length() <= MAX_ERROR_LENGTH ? raw : raw.substring(0, MAX_ERROR_LENGTH);
-    }
-
-    private Duration computeBackoff(int attempts) {
-        long multiplier = 1L << Math.min(attempts - 1, 10);
-        Duration candidate = BASE_BACKOFF.multipliedBy(multiplier);
-        return candidate.compareTo(properties.maxBackoff()) > 0 ? properties.maxBackoff() : candidate;
     }
 }

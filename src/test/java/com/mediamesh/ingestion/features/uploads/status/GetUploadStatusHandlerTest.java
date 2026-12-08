@@ -14,7 +14,6 @@ import com.mediamesh.ingestion.features.uploads.parts.PartsBatchResponse.Uploade
 import com.mediamesh.ingestion.storage.lifecycle.UploadLifecycleService;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
-import com.mediamesh.ingestion.storage.policy.AccessChecker;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.UploadedPart;
 import java.time.Instant;
@@ -28,18 +27,17 @@ import org.junit.jupiter.params.provider.EnumSource;
 class GetUploadStatusHandlerTest {
 
     private final UploadLifecycleService uploadLifecycleService = mock(UploadLifecycleService.class);
-    private final AccessChecker accessChecker = mock(AccessChecker.class);
     private final ObjectStorageProvider objectStorageProvider = mock(ObjectStorageProvider.class);
 
     private final GetUploadStatusHandler handler =
-            new GetUploadStatusHandler(uploadLifecycleService, accessChecker, objectStorageProvider);
+            new GetUploadStatusHandler(uploadLifecycleService, objectStorageProvider);
 
     @Test
     void throwsForbiddenWhenRequesterDoesNotOwnUpload() {
         UUID uploadId = UUID.randomUUID();
         UUID otherUserId = UUID.randomUUID();
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, otherUserId))
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, otherUserId))
                 .thenThrow(ApiException.forbidden("Upload does not belong to the requesting user"));
 
         assertThatThrownBy(() -> handler.handle(uploadId, otherUserId, false))
@@ -54,11 +52,9 @@ class GetUploadStatusHandlerTest {
     void throwsForbiddenWhenUploaderIsNoLongerActiveGroupMember() {
         UUID uploadId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
-        StorageObjectEntity entity = entityWithStatus(
-                uploadId, userId, StorageObjectStatus.PENDING, "provider-1", Instant.now().plus(1, ChronoUnit.HOURS));
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(false);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId))
+                .thenThrow(ApiException.forbidden("User is no longer an active member of this group"));
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, false))
                 .isInstanceOf(ApiException.class)
@@ -76,8 +72,7 @@ class GetUploadStatusHandlerTest {
         StorageObjectEntity entity = entityWithStatus(
                 uploadId, userId, StorageObjectStatus.PENDING, "provider-1", expiresAt);
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId)).thenReturn(entity);
 
         UploadStatusResponse response = handler.handle(uploadId, userId, false);
 
@@ -100,8 +95,7 @@ class GetUploadStatusHandlerTest {
         StorageObjectEntity entity = entityWithStatus(
                 uploadId, userId, StorageObjectStatus.PENDING, "provider-1", expiresAt);
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId)).thenReturn(entity);
         when(objectStorageProvider.listParts("raw-bucket", entity.getObjectKey(), "provider-1"))
                 .thenReturn(List.of(
                         new UploadedPart(3, 4_194_304L, "etag-3", "crc3"),
@@ -128,8 +122,7 @@ class GetUploadStatusHandlerTest {
         StorageObjectEntity entity = entityWithStatus(
                 uploadId, userId, StorageObjectStatus.PENDING, "provider-1", Instant.now().minus(1, ChronoUnit.MINUTES));
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId)).thenReturn(entity);
 
         UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
@@ -146,8 +139,7 @@ class GetUploadStatusHandlerTest {
         StorageObjectEntity entity = entityWithStatus(
                 uploadId, userId, StorageObjectStatus.ALLOCATING, null, Instant.now().plus(1, ChronoUnit.HOURS));
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId)).thenReturn(entity);
 
         UploadStatusResponse response = handler.handle(uploadId, userId, true);
 
@@ -167,8 +159,7 @@ class GetUploadStatusHandlerTest {
         StorageObjectEntity entity = entityWithStatus(
                 uploadId, userId, status, "provider-1", Instant.now().plus(1, ChronoUnit.HOURS));
 
-        when(uploadLifecycleService.requireOwnedUpload(uploadId, userId)).thenReturn(entity);
-        when(accessChecker.isActiveGroupMember(userId, entity.getGroupId())).thenReturn(true);
+        when(uploadLifecycleService.requireOwnedActiveMemberUpload(uploadId, userId)).thenReturn(entity);
 
         UploadStatusResponse response = handler.handle(uploadId, userId, true);
 

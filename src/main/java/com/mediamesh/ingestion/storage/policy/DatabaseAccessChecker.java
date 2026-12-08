@@ -1,6 +1,6 @@
 package com.mediamesh.ingestion.storage.policy;
 
-import com.mediamesh.ingestion.storage.persistence.DeletedGroupTombstoneRepository;
+import com.mediamesh.ingestion.storage.lifecycle.TombstoneChecker;
 import com.mediamesh.ingestion.storage.readmodel.LocalGroupMembershipRepository;
 import com.mediamesh.ingestion.storage.readmodel.LocalLibraryRepository;
 import java.util.UUID;
@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class DatabaseAccessChecker implements AccessChecker {
 
-    private final DeletedGroupTombstoneRepository deletedGroupTombstoneRepository;
+    private final TombstoneChecker tombstoneChecker;
     private final LocalGroupMembershipRepository membershipRepository;
     private final LocalLibraryRepository libraryRepository;
 
@@ -32,7 +32,7 @@ public class DatabaseAccessChecker implements AccessChecker {
         if (userId == null || groupId == null) {
             return false;
         }
-        return !deletedGroupTombstoneRepository.existsById(groupId)
+        return !tombstoneChecker.isGroupDeleted(groupId)
                 && membershipRepository.existsByGroupIdAndUserIdAndRemovedFalse(groupId, userId);
     }
 }

@@ -1,7 +1,6 @@
 package com.mediamesh.ingestion.storage.quota;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -13,8 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
  * Repository for {@link QuotaLedgerEntity} providing idempotent ledger insertion.
  */
 public interface QuotaLedgerRepository extends JpaRepository<QuotaLedgerEntity, UUID> {
-
-    List<QuotaLedgerEntity> findByGroupIdOrderByCreatedAtAsc(UUID groupId);
 
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
