@@ -99,14 +99,15 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       RABBITMQ_ADDRESSES: amqp://${RABBIT_USER:-ingestion}:${RABBIT_PASSWORD:-ingestion}@rabbitmq:5672
-      STORAGE_ENDPOINT: http://rustfs:9000
-      STORAGE_PUBLIC_ENDPOINT: http://localhost:${RUSTFS_PORT:-9000}
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT-http://rustfs:9000}
+      STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT-http://localhost:${RUSTFS_PORT:-9000}}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-ingestion}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-ingestion}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       STORAGE_RAW_BUCKET: ${STORAGE_RAW_BUCKET:-mediamesh-raw}
       STORAGE_PROCESSED_BUCKET: ${STORAGE_PROCESSED_BUCKET:-mediamesh-processed}
-      STORAGE_PATH_STYLE: "true"
+      STORAGE_PATH_STYLE: ${STORAGE_PATH_STYLE:-true}
+      STORAGE_FULL_OBJECT_CHECKSUM_ENABLED: ${STORAGE_FULL_OBJECT_CHECKSUM_ENABLED:-false}
     ports:
       - "${API_PORT:-8084}:8084"
     depends_on:
