@@ -331,7 +331,7 @@ class IdempotencyAspectTest {
             this.invocations = invocations;
         }
 
-        @Idempotent(operation = "test-optional")
+        @Idempotent(operation = "test-optional", required = false)
         public ResponseEntity<SampleResponse> optionalEndpoint(
                 @RequestHeader(IdentityHeaderResolver.USER_ID_HEADER) String userId,
                 @RequestBody SampleRequest request) {
