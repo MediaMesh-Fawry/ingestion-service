@@ -31,4 +31,4 @@ WORKDIR /app
 COPY --from=build /workspace/target/*.jar app.jar
 USER ingestion-service
 EXPOSE 8084
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-jar", "/app/app.jar"]

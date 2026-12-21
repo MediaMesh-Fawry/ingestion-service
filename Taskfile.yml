@@ -54,7 +54,7 @@ tasks:
       - "{{.MVNW}} clean"
 
   docker:
-    desc: Build the Ingestion Service Docker image (omarmohamed04/ingestion-service:dev)
+    desc: Build the Ingestion Service Docker image (ghcr.io/mediamesh-fawry/mediamesh-ingestion-service:dev)
     dir: "{{.ROOT_DIR}}"
     cmds:
-      - docker build -t omarmohamed04/ingestion-service:dev .
+      - docker build -t ghcr.io/mediamesh-fawry/mediamesh-ingestion-service:dev .
