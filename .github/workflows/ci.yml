@@ -12,10 +12,13 @@ permissions:
 
 jobs:
   ci:
-    uses: MediaMesh-Fawry/mediamesh-infra/.github/workflows/java-maven-ci.yml@main
+    uses: mediamesh-fawry/mediamesh-infra/.github/workflows/java-maven-ci.yml@main
     with:
-      image-name: ghcr.io/MediaMesh-Fawry/mediamesh-ingestion-service
+      image-name: ghcr.io/mediamesh-fawry/mediamesh-ingestion-service
       service-title: ingestion-service
       service-description: Ingestion Service
       authors: omar-shahieen
       push-docker: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      gitops-service-name: ingestion
+    secrets:
+      GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
