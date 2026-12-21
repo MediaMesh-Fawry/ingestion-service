@@ -226,10 +226,9 @@ class StoragePersistenceTest {
                 status -> storageObjectRepository.claimForCommit(uploadId, "AAAA", now));
         assertThat(claimed1).isEqualTo(1);
 
-        int rolledBack = transactionTemplate.execute(
-                status -> storageObjectRepository.recordChecksumMismatch(
-                        uploadId, StorageObjectStatus.PENDING));
-        assertThat(rolledBack).isEqualTo(1);
+        java.util.Optional<String> rolledBack = transactionTemplate.execute(
+                status -> storageObjectRepository.recordChecksumMismatch(uploadId, 2));
+        assertThat(rolledBack).contains(StorageObjectStatus.PENDING.name());
 
         StorageObjectEntity afterRollback = storageObjectRepository.findById(uploadId).orElseThrow();
         assertThat(afterRollback.getStatus()).isEqualTo(StorageObjectStatus.PENDING);
@@ -240,10 +239,9 @@ class StoragePersistenceTest {
                 status -> storageObjectRepository.claimForCommit(uploadId, "BBBB", now));
         assertThat(claimed2).isEqualTo(1);
 
-        int failed = transactionTemplate.execute(
-                status -> storageObjectRepository.recordChecksumMismatch(
-                        uploadId, StorageObjectStatus.FAILED));
-        assertThat(failed).isEqualTo(1);
+        java.util.Optional<String> failed = transactionTemplate.execute(
+                status -> storageObjectRepository.recordChecksumMismatch(uploadId, 2));
+        assertThat(failed).contains(StorageObjectStatus.FAILED.name());
 
         StorageObjectEntity afterFail = storageObjectRepository.findById(uploadId).orElseThrow();
         assertThat(afterFail.getStatus()).isEqualTo(StorageObjectStatus.FAILED);

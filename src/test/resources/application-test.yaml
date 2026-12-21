@@ -3,6 +3,8 @@ storage:
     full-object-checksum-enabled: false
   cleanup:
     enabled: false
+  outbox:
+    enabled: false
 
 management:
   endpoint:

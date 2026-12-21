@@ -15,6 +15,7 @@ import com.mediamesh.ingestion.storage.quota.QuotaService;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier.VerifiedObject;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -222,11 +223,10 @@ public class UploadLifecycleService {
      */
     public void recordChecksumMismatch(StorageObjectEntity entity, int maxRetries) {
         Instant now = Instant.now();
-        boolean exhausted = entity.getChecksumMismatchCount() + 1 >= maxRetries;
-        StorageObjectStatus targetStatus = exhausted ? StorageObjectStatus.FAILED : StorageObjectStatus.PENDING;
         transactionTemplate.executeWithoutResult(status -> {
-            int updated = storageObjectRepository.recordChecksumMismatch(entity.getUploadId(), targetStatus);
-            if (exhausted && updated == 1) {
+            Optional<String> newStatus = storageObjectRepository.recordChecksumMismatch(
+                    entity.getUploadId(), maxRetries);
+            if (newStatus.filter(StorageObjectStatus.FAILED.name()::equals).isPresent()) {
                 quotaService.releaseReserved(
                         entity.getGroupId(), entity.getUploadId(), entity.getDeclaredSize(), now);
                 storageCleanupRepository.save(StorageCleanupEntity.abortMultipart(entity, now));

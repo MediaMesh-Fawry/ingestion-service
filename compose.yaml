@@ -98,10 +98,7 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-ingestion}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      RABBIT_HOST: rabbitmq
-      RABBIT_PORT: "5672"
-      RABBIT_USER: ${RABBIT_USER:-ingestion}
-      RABBIT_PASSWORD: ${RABBIT_PASSWORD:-ingestion}
+      RABBITMQ_ADDRESSES: amqp://${RABBIT_USER:-ingestion}:${RABBIT_PASSWORD:-ingestion}@rabbitmq:5672
       STORAGE_ENDPOINT: http://rustfs:9000
       STORAGE_PUBLIC_ENDPOINT: http://localhost:${RUSTFS_PORT:-9000}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-ingestion}

@@ -34,7 +34,7 @@ public class InitUploadController {
         InitUploadResponse response = handler.handle(userId, request);
 
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
-                .replacePath("/api/v1/uploads/{uploadId}")
+                .replacePath("/api/v1/uploads/{uploadId}/status")
                 .buildAndExpand(response.uploadId())
                 .toUri();
 

@@ -188,6 +188,12 @@ class UploadApiIntegrationTest {
 
         JsonNode initJson = objectMapper.readTree(initResult.getResponse().getContentAsString());
         String uploadId = initJson.get("uploadId").asString();
+        assertThat(initResult.getResponse().getHeader("Location"))
+                .endsWith("/api/v1/uploads/" + uploadId + "/status");
+        mockMvc.perform(get(initResult.getResponse().getHeader("Location"))
+                .header(IdentityHeaderResolver.USER_ID_HEADER, userId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploadId").value(uploadId));
 
         byte[] part1Bytes = mp4Bytes(8 * MIB, (byte) 0x11);
         byte[] part2Bytes = filledBytes(4 * MIB, (byte) 0x22);

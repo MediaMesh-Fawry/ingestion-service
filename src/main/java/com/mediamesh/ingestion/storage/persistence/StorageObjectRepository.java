@@ -150,19 +150,24 @@ public interface StorageObjectRepository extends JpaRepository<StorageObjectEnti
     int rollbackCommitToPending(@Param("uploadId") UUID uploadId);
 
     @Transactional
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            UPDATE StorageObjectEntity s
-            SET s.status = :targetStatus,
-                s.checksumMismatchCount = s.checksumMismatchCount + 1,
-                s.expectedChecksum = null,
-                s.updatedAt = CURRENT_TIMESTAMP
-            WHERE s.uploadId = :uploadId
-              AND s.status = COMMITTING
-            """)
-    int recordChecksumMismatch(
+    @Query(
+            value = """
+                    UPDATE storage_objects
+                    SET status = CASE
+                            WHEN checksum_mismatch_count + 1 >= :maxRetries THEN 'FAILED'
+                            ELSE 'PENDING'
+                        END,
+                        checksum_mismatch_count = checksum_mismatch_count + 1,
+                        expected_checksum = NULL,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE upload_id = :uploadId
+                      AND status = 'COMMITTING'
+                    RETURNING status
+                    """,
+            nativeQuery = true)
+    Optional<String> recordChecksumMismatch(
             @Param("uploadId") UUID uploadId,
-            @Param("targetStatus") StorageObjectStatus targetStatus);
+            @Param("maxRetries") int maxRetries);
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)

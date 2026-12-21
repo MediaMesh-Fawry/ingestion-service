@@ -108,7 +108,8 @@ class CompleteUploadHandlerTest {
 
         CompleteUploadRequest req = new CompleteUploadRequest(s3Crc);
 
-        // Attempt 1 (count=0 -> 1): rolls back, does not fail/abort
+        // Attempt 1 (DB returns PENDING): rolls back, does not fail/abort
+        when(objectRepo.recordChecksumMismatch(uploadId, 3)).thenReturn(Optional.of("PENDING"));
         assertThatThrownBy(() -> handler.handle(uploadId, userId, req))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> {
@@ -116,22 +117,22 @@ class CompleteUploadHandlerTest {
                     assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
                     assertThat(ex.getProperties()).containsEntry("badParts", List.of(1));
                 });
-        verify(objectRepo).recordChecksumMismatch(uploadId, StorageObjectStatus.PENDING);
+        verify(objectRepo).recordChecksumMismatch(uploadId, 3);
         verify(cleanupRepo, never()).save(any());
 
-        // Attempt 3 (count=2 -> 3): fails and enqueues ABORT_MP
-        StorageObjectEntity exhaustedEntity = sampleEntity(uploadId, userId, 2);
-        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(exhaustedEntity));
-        when(storageProvider.listParts("mediamesh-raw", exhaustedEntity.getObjectKey(), "mp-1"))
+        // Attempt 3 (stale in-memory count=0, DB atomically returns FAILED): fails and enqueues ABORT_MP
+        StorageObjectEntity staleEntity = sampleEntity(uploadId, userId, 0);
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(staleEntity));
+        when(storageProvider.listParts("mediamesh-raw", staleEntity.getObjectKey(), "mp-1"))
                 .thenReturn(List.of(new UploadedPart(1, 4 * MIB, "e1", s3Crc)));
-        when(objectRepo.recordChecksumMismatch(uploadId, StorageObjectStatus.FAILED)).thenReturn(1);
+        when(objectRepo.recordChecksumMismatch(uploadId, 3)).thenReturn(Optional.of("FAILED"));
 
         assertThatThrownBy(() -> handler.handle(uploadId, userId, req))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getErrorCode())
                 .isEqualTo(ErrorCode.CHECKSUM_MISMATCH);
 
-        verify(objectRepo).recordChecksumMismatch(uploadId, StorageObjectStatus.FAILED);
+        verify(objectRepo, org.mockito.Mockito.times(2)).recordChecksumMismatch(uploadId, 3);
         ArgumentCaptor<StorageCleanupEntity> captor = ArgumentCaptor.forClass(StorageCleanupEntity.class);
         verify(cleanupRepo).save(captor.capture());
         assertThat(captor.getValue().getKind()).isEqualTo(CleanupKind.ABORT_MP);

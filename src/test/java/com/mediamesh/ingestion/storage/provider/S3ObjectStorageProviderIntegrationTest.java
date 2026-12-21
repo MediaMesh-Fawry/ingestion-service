@@ -34,7 +34,7 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
-class S3ObjectStorageProviderIT {
+class S3ObjectStorageProviderIntegrationTest {
 
     private static final int MIB = 1024 * 1024;
 

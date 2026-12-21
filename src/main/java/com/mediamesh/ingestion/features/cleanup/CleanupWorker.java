@@ -27,7 +27,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -50,7 +49,6 @@ public class CleanupWorker {
     private final ObjectIntegrityVerifier objectIntegrityVerifier;
     private final CleanupProperties properties;
 
-    @Scheduled(fixedDelayString = "${storage.cleanup.poll-interval:30s}")
     public void runAll() {
         drainCleanupQueue();
         expireStaleUploads();
@@ -153,8 +151,19 @@ public class CleanupWorker {
 
         int recovered = 0;
         for (StorageObjectEntity entity : stuckRows) {
-            Optional<ObjectMetadata> metadata = objectStorageProvider.headObject(
-                    entity.getBucket(), entity.getObjectKey());
+            Optional<ObjectMetadata> metadata;
+            try {
+                metadata = objectStorageProvider.headObject(entity.getBucket(), entity.getObjectKey());
+            } catch (ApiException ex) {
+                if (ex.getErrorCode() == ErrorCode.STORAGE_UNAVAILABLE) {
+                    log.warn(
+                            "Skipping stuck commit recovery uploadId={} due to storage unavailability during headObject",
+                            entity.getUploadId(),
+                            ex);
+                    continue;
+                }
+                throw ex;
+            }
 
             VerifiedObject verified = null;
             if (metadata.isPresent()) {

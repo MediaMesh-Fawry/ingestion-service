@@ -22,7 +22,6 @@ import org.springframework.amqp.core.ReturnedMessage;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -44,14 +43,6 @@ public class OutboxRelayWorker {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final OutboxProperties properties;
-
-    @Scheduled(fixedDelayString = "${storage.outbox.poll-interval:1s}")
-    public void relayScheduled() {
-        if (!properties.enabled()) {
-            return;
-        }
-        relayPendingBatch();
-    }
 
     /**
      * Claims a batch of due outbox events under {@code FOR UPDATE SKIP LOCKED},

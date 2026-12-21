@@ -19,13 +19,17 @@ import com.mediamesh.ingestion.storage.persistence.CleanupKind;
 import com.mediamesh.ingestion.storage.persistence.CleanupStatus;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageCleanupRepository;
+import com.mediamesh.ingestion.storage.persistence.StorageObjectEntity;
 import com.mediamesh.ingestion.storage.persistence.StorageObjectRepository;
+import com.mediamesh.ingestion.storage.persistence.StorageObjectStatus;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider;
 import com.mediamesh.ingestion.storage.provider.ObjectStorageProvider.DeletePrefixBatchResult;
 import com.mediamesh.ingestion.storage.verification.ObjectIntegrityVerifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -139,5 +143,49 @@ class CleanupWorkerTest {
         verify(cleanupRepository).recordFailure(eq(99L), errorCaptor.capture(), any(Instant.class), eq(3));
         assertThat(errorCaptor.getValue()).hasSize(1000);
         verify(cleanupRepository, never()).deleteById(99L);
+    }
+
+    @Test
+    void recoverStuckCommitsSkipsHeadObjectStorageUnavailableAndProcessesRemainingBatch() {
+        StorageObjectEntity failing = sampleCommitting("raw/g/1");
+        StorageObjectEntity recoverable = sampleCommitting("raw/g/2");
+
+        when(storageObjectRepository.findStuckCommitting(any(), any())).thenReturn(List.of(failing, recoverable));
+        when(objectStorageProvider.headObject("mediamesh-raw", failing.getObjectKey()))
+                .thenThrow(ApiException.storageUnavailable("transient S3 error", null));
+        when(objectStorageProvider.headObject("mediamesh-raw", recoverable.getObjectKey()))
+                .thenReturn(Optional.empty());
+        when(uploadLifecycleService.transitionWithCleanup(
+                        eq(recoverable),
+                        eq(List.of(StorageObjectStatus.COMMITTING)),
+                        eq(StorageObjectStatus.FAILED),
+                        eq(CleanupKind.ABORT_MP),
+                        any()))
+                .thenReturn(true);
+
+        int recovered = worker.recoverStuckCommits();
+
+        assertThat(recovered).isEqualTo(1);
+        verify(objectStorageProvider).headObject("mediamesh-raw", failing.getObjectKey());
+        verify(objectStorageProvider).headObject("mediamesh-raw", recoverable.getObjectKey());
+    }
+
+    private static StorageObjectEntity sampleCommitting(String key) {
+        return StorageObjectEntity.builder()
+                .uploadId(UUID.randomUUID())
+                .mediaId(UUID.randomUUID())
+                .groupId(UUID.randomUUID())
+                .libraryId(UUID.randomUUID())
+                .userId(UUID.randomUUID())
+                .fileName("clip.mp4")
+                .bucket("mediamesh-raw")
+                .objectKey(key)
+                .status(StorageObjectStatus.COMMITTING)
+                .declaredSize(1024L)
+                .partSize(1024L)
+                .totalParts(1)
+                .contentType("video/mp4")
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
     }
 }
