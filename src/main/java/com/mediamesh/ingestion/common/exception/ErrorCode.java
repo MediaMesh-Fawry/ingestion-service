@@ -36,6 +36,10 @@ public enum ErrorCode {
             "Storage Unavailable", "storage-unavailable"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
             "Method Not Allowed", "method-not-allowed"),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+            "Unsupported Media Type", "unsupported-media-type"),
+    REQUEST_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "REQUEST_TOO_LARGE",
+            "Request Too Large", "request-too-large"),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR",
             "Internal Server Error", "internal-server-error");
 

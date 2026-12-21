@@ -91,6 +91,11 @@ storage:
   quota:
     default-bytes: ${STORAGE_QUOTA_DEFAULT_BYTES:10737418240}
 
+ingestion:
+  http:
+    # Largest legitimate body (presign of 8 parts) is well under 1 KB.
+    max-request-body-size: ${INGESTION_MAX_REQUEST_BODY_SIZE:64KB}
+
 management:
   endpoints:
     web:

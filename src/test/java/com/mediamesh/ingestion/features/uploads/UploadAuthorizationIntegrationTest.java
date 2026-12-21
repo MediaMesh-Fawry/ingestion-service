@@ -96,6 +96,7 @@ class UploadAuthorizationIntegrationTest {
         libraryRepository.upsertActive(libraryId, groupId, t1, t1);
 
         MvcResult initResult = mockMvc.perform(post("/api/v1/uploads/init")
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString())
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -134,6 +135,7 @@ class UploadAuthorizationIntegrationTest {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         mockMvc.perform(post("/api/v1/uploads/{uploadId}/complete", uploadId)
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString())
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -145,6 +147,7 @@ class UploadAuthorizationIntegrationTest {
 
     private void assertInitForbidden(UUID userId, UUID groupId, UUID libraryId) throws Exception {
         mockMvc.perform(post("/api/v1/uploads/init")
+                .header(IdentityHeaderResolver.IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString())
                 .header(IdentityHeaderResolver.USER_ID_HEADER, userId.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""

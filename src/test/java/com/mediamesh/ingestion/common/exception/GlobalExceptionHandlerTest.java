@@ -1,6 +1,8 @@
 package com.mediamesh.ingestion.common.exception;
 
+import com.mediamesh.ingestion.common.web.RequestBodyTooLargeException;
 import com.mediamesh.ingestion.security.CorrelationIdFilter;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -142,9 +144,44 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.errors.length()").value(2));
     }
 
+    @Test
+    void unsupportedContentType_returns415InsteadOf500() throws Exception {
+        mockMvc.perform(post("/test/validate")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("name=x"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+    }
+
+    @Test
+    void undecodableQueryString_returns400InsteadOf500() throws Exception {
+        mockMvc.perform(get("/test/bad-query"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail").value("Malformed query string."));
+    }
+
+    @Test
+    void requestBodyTooLarge_returns413() throws Exception {
+        mockMvc.perform(get("/test/too-large"))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.code").value("REQUEST_TOO_LARGE"));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class TestController {
+
+        @GetMapping("/bad-query")
+        void badQuery() {
+            throw new InvalidParameterException("Character decoding failed. Parameter [cursor]");
+        }
+
+        @GetMapping("/too-large")
+        void tooLarge() throws RequestBodyTooLargeException {
+            throw new RequestBodyTooLargeException(65_536);
+        }
 
         @GetMapping("/size-mismatch")
         void sizeMismatch() {

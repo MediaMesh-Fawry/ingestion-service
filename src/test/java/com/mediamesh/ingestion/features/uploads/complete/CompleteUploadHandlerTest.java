@@ -349,6 +349,68 @@ class CompleteUploadHandlerTest {
         verify(eventPublisher, never()).mediaUploaded(any());
     }
 
+    @Test
+    void retryAfterCommitWithSameChecksumReplaysCommittedResult() {
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String crc = Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 });
+        StorageObjectEntity committed = committedEntity(uploadId, userId, crc);
+
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(committed));
+        when(objectRepo.claimForCommit(eq(uploadId), eq(crc), any())).thenReturn(0);
+
+        CompleteUploadResponse response = handler.handle(uploadId, userId, new CompleteUploadRequest(crc));
+
+        assertThat(response.uploadId()).isEqualTo(uploadId);
+        assertThat(response.mediaId()).isEqualTo(committed.getMediaId());
+        assertThat(response.status()).isEqualTo(StorageObjectStatus.COMMITTED.toOpenApiStatus());
+        assertThat(response.verifiedSizeBytes()).isEqualTo(8 * MIB);
+        assertThat(response.etag()).isEqualTo("etag-1");
+        verify(storageProvider, never()).listParts(any(), any(), any());
+        verify(storageProvider, never()).completeMultipart(any(), any(), any(), any(), any());
+        verify(eventPublisher, never()).mediaUploaded(any());
+    }
+
+    @Test
+    void retryAfterCommitWithDifferentChecksumIsConflict() {
+        UUID uploadId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        StorageObjectEntity committed = committedEntity(
+                uploadId, userId, Crc32cTestHelper.computeBase64(new byte[] { 1, 2, 3 }));
+        String otherCrc = Crc32cTestHelper.computeBase64(new byte[] { 9, 9, 9 });
+
+        when(objectRepo.findById(uploadId)).thenReturn(Optional.of(committed));
+        when(objectRepo.claimForCommit(eq(uploadId), eq(otherCrc), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> handler.handle(uploadId, userId, new CompleteUploadRequest(otherCrc)))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    private static StorageObjectEntity committedEntity(UUID uploadId, UUID userId, String expectedChecksum) {
+        return StorageObjectEntity.builder()
+                .uploadId(uploadId)
+                .mediaId(UUID.randomUUID())
+                .groupId(UUID.randomUUID())
+                .libraryId(UUID.randomUUID())
+                .userId(userId)
+                .fileName("test.mp4")
+                .bucket("mediamesh-raw")
+                .objectKey("raw/g/" + UUID.randomUUID())
+                .providerUploadId("mp-1")
+                .status(StorageObjectStatus.COMMITTED)
+                .declaredSize(8 * MIB)
+                .actualSize(8 * MIB)
+                .etag("etag-1")
+                .expectedChecksum(expectedChecksum)
+                .partSize(8 * MIB)
+                .totalParts(1)
+                .contentType("video/mp4")
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+    }
+
     private static StorageObjectEntity sampleEntity(UUID uploadId, UUID userId, int mismatchCount) {
         return StorageObjectEntity.builder()
                 .uploadId(uploadId)

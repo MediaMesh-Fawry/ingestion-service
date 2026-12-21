@@ -1,7 +1,9 @@
 package com.mediamesh.ingestion.common.exception;
 
+import com.mediamesh.ingestion.common.web.RequestBodyTooLargeException;
 import com.mediamesh.ingestion.security.CorrelationIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -98,7 +101,41 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ProblemDetail> handleNotReadable(
             HttpMessageNotReadableException ex, HttpServletRequest request) {
+        RequestBodyTooLargeException tooLarge = findCause(ex, RequestBodyTooLargeException.class);
+        if (tooLarge != null) {
+            return handleRequestBodyTooLarge(tooLarge, request);
+        }
         return buildResponse(ErrorCode.VALIDATION_ERROR, "Malformed JSON request body.", null, request);
+    }
+
+    @ExceptionHandler(RequestBodyTooLargeException.class)
+    public ResponseEntity<ProblemDetail> handleRequestBodyTooLarge(
+            RequestBodyTooLargeException ex, HttpServletRequest request) {
+        return buildResponse(
+                ErrorCode.REQUEST_TOO_LARGE,
+                "Request body exceeds the maximum allowed size of " + ex.getMaxBytes() + " bytes.",
+                null,
+                request);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex, HttpServletRequest request) {
+        return buildResponse(
+                ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                "Content-Type is not supported; use application/json.",
+                null,
+                request);
+    }
+
+    /**
+     * Tomcat rejects undecodable query strings (e.g. {@code ?x=%%%}) lazily, when a
+     * parameter is first read during argument resolution.
+     */
+    @ExceptionHandler(InvalidParameterException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidParameter(
+            InvalidParameterException ex, HttpServletRequest request) {
+        return buildResponse(ErrorCode.VALIDATION_ERROR, "Malformed query string.", null, request);
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)
@@ -160,6 +197,15 @@ public class GlobalExceptionHandler {
                 null,
                 correlationId,
                 request);
+    }
+
+    private static <T extends Throwable> T findCause(Throwable ex, Class<T> type) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (type.isInstance(t)) {
+                return type.cast(t);
+            }
+        }
+        return null;
     }
 
     private ResponseEntity<ProblemDetail> buildResponse(

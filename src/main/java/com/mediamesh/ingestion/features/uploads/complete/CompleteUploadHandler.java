@@ -47,7 +47,9 @@ public class CompleteUploadHandler {
 
         Instant now = Instant.now();
         ClaimOutcome claimOutcome = uploadLifecycleService.claimForCommit(entity, expectedChecksum, now);
-        handleClaimFailureIfAny(uploadId, claimOutcome, now);
+        if (claimOutcome != ClaimOutcome.CLAIMED) {
+            return resolveUnclaimed(uploadId, expectedChecksum, claimOutcome, now);
+        }
 
         List<UploadedPart> s3Parts;
         try {
@@ -121,14 +123,29 @@ public class CompleteUploadHandler {
                 verified.etag());
     }
 
-    private void handleClaimFailureIfAny(UUID uploadId, ClaimOutcome claimOutcome, Instant now) {
+    /**
+     * Resolves a complete request that could not claim the upload. Completion is idempotent at
+     * the resource level: if the upload is already {@code COMMITTED} with the same expected
+     * checksum (e.g. a retry after another request or key won the commit), the original
+     * committed result is returned instead of a conflict.
+     */
+    private CompleteUploadResponse resolveUnclaimed(
+            UUID uploadId, String expectedChecksum, ClaimOutcome claimOutcome, Instant now) {
         if (claimOutcome == ClaimOutcome.TOMBSTONED) {
             throw ApiException.gone("Media, library, or group has been deleted");
         }
-        if (claimOutcome == ClaimOutcome.CLAIMED) {
-            return;
-        }
         StorageObjectEntity current = uploadLifecycleService.requireUpload(uploadId);
+        if (current.getStatus() == StorageObjectStatus.COMMITTED
+                && expectedChecksum.equals(current.getExpectedChecksum())) {
+            log.info("Replaying committed result for uploadId={} mediaId={}", uploadId, current.getMediaId());
+            return new CompleteUploadResponse(
+                    uploadId,
+                    current.getMediaId(),
+                    StorageObjectStatus.COMMITTED.toOpenApiStatus(),
+                    current.getActualSize(),
+                    current.getChecksum(),
+                    current.getEtag());
+        }
         if (current.getStatus() == StorageObjectStatus.PENDING && !current.getExpiresAt().isAfter(now)) {
             throw ApiException.gone("Upload session has expired");
         }

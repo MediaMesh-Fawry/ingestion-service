@@ -8,7 +8,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a controller endpoint as idempotent using an HTTP idempotency key header
+ * Marks a controller endpoint as idempotent using an HTTP idempotency key
+ * header
  * backed by {@link IdempotencyService}.
  */
 @Target(ElementType.METHOD)
@@ -17,16 +18,17 @@ import java.lang.annotation.Target;
 public @interface Idempotent {
 
     /**
-     * Logical operation identifier used to namespace Redis keys and payload fingerprints
+     * Logical operation identifier used to namespace Redis keys and payload
+     * fingerprints
      * (e.g. {@code "upload-init"}, {@code "upload-complete"}).
      */
     String operation();
 
     /**
      * Whether the idempotency header is mandatory for this endpoint.
-     * When {@code false} (default), requests without the header bypass deduplication.
+     * When {@code false} requests without the header bypass deduplication.
      */
-    boolean required() default false;
+    boolean required() default true;
 
     /**
      * HTTP request header carrying the client-supplied idempotency key.

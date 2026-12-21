@@ -9,7 +9,7 @@ Unified **Ingestion & Storage Service** for **MediaMesh** (Java 21, Spring Boot 
 
 ## Boundaries
 
-- **Owns:** Upload orchestration, S3-compatible object storage abstraction, per-user storage quotas, media ID minting, and storage cleanup/reconciliation.
+- **Owns:** Upload orchestration, S3-compatible object storage abstraction, per-group storage quotas, media ID minting, and storage cleanup/reconciliation.
 - **Does Not Own:** Proxying or locally storing media bytes, CORS, JWT parsing, metadata/search, transcoding, streaming, or billing.
 
 ## High-Level Rules
