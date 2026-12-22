@@ -20,5 +20,4 @@ jobs:
       authors: omar-shahieen
       push-docker: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       gitops-service-name: ingestion
-    secrets:
-      GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+    secrets: inherit
