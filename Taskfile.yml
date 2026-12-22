@@ -37,8 +37,15 @@ tasks:
   run:
     desc: Run the Ingestion Service locally (needs Postgres + Redis + RabbitMQ, see `task infra`)
     dir: "{{.ROOT_DIR}}"
+    dotenv: [".env"]
     cmds:
-      - "{{.MVNW}} spring-boot:run"
+      - >-
+        DB_URL="jdbc:postgresql://localhost:${POSTGRES_PORT}/${POSTGRES_DB}"
+        DB_USER="${POSTGRES_USER}"
+        DB_PASSWORD="${POSTGRES_PASSWORD}"
+        RABBITMQ_ADDRESSES="amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@localhost:${RABBIT_PORT}"
+        STORAGE_ENDPOINT="http://localhost:${RUSTFS_PORT}"
+        {{.MVNW}} spring-boot:run
 
   dev:
     desc: Start Docker infrastructure and run the Ingestion Service with Maven

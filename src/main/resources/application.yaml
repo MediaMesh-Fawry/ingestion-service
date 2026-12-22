@@ -6,8 +6,8 @@ spring:
     name: ingestion-service
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ingestion}
-    username: ${DB_USER:ingestion}
-    password: ${DB_PASSWORD:ingestion}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
   jpa:
     open-in-view: false # disables Open Session in View (OSIV) in Spring Boot.
     hibernate:
@@ -24,7 +24,7 @@ spring:
       password: ${REDIS_PASSWORD:}
       timeout: 2s
   rabbitmq:
-    addresses: ${RABBITMQ_ADDRESSES:amqp://ingestion:ingestion@localhost:5672}
+    addresses: ${RABBITMQ_ADDRESSES}
 
     # Publisher Reliability
     publisher-confirm-type: correlated
@@ -56,8 +56,8 @@ storage:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
     public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:}
     region: ${AWS_REGION:us-east-1}
-    access-key: ${STORAGE_ACCESS_KEY:ingestion}
-    secret-key: ${STORAGE_SECRET_KEY:ingestion}
+    access-key: ${STORAGE_ACCESS_KEY}
+    secret-key: ${STORAGE_SECRET_KEY}
     raw-bucket: ${STORAGE_RAW_BUCKET:mediamesh-raw}
     processed-bucket: ${STORAGE_PROCESSED_BUCKET:mediamesh-processed}
     path-style-access: ${STORAGE_PATH_STYLE:true}
