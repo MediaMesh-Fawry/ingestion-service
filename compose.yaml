@@ -90,6 +90,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: ghcr.io/mediamesh-fawry/mediamesh-ingestion-service:dev
     restart: unless-stopped
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
