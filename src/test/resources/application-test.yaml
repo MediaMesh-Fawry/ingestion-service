@@ -1,5 +1,14 @@
+spring:
+  datasource:
+    username: test
+    password: test
+  rabbitmq:
+    addresses: amqp://test:test@localhost:5672
+
 storage:
   s3:
+    access-key: test
+    secret-key: test
     full-object-checksum-enabled: false
   cleanup:
     enabled: false
